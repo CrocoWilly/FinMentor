@@ -217,7 +217,8 @@ GET /api/conversations/{conversation_id}/messages?limit=20&cursor=<cursor>
 ### 7.2 解析
 
 - 僅做**純文字抽取 + 頁碼**
-- Parser 採 **PyMuPDF**（文字抽取品質與速度俱佳）。注意其為 AGPL 授權；若本專案將公開為 repo 或有商用可能，改用 pdfplumber（MIT，較慢但可接受）。**此項須於實作前確認授權立場**
+- Parser 採 **pdfplumber**（MIT 授權）。原考慮 PyMuPDF，其抽取品質與速度俱佳，但採 AGPL 授權，會要求衍生作品同樣以 AGPL 釋出——本專案將公開於 GitHub 作為作品集，故不採用。既然需求僅為純文字與頁碼，兩者的品質差距有限，不值得換取授權上的限制。
+  若第 3 週實測發現中文抽取品質不足，再重新評估 PyMuPDF 並明確標示授權
 - **切塊絕不跨頁**。頁碼是本階段唯一的引用依據，跨頁會導致標註錯誤，直接損害可信度
 
 ### 7.3 引用呈現
@@ -391,7 +392,7 @@ Consequences —— 換得什麼、犧牲什麼、何時需重新評估
 | 週 | 內容 | 主要展示能力 |
 |---|---|---|
 | **1** | git 初始化、CLAUDE.md、ADR 骨架、Docker Compose、MockProvider、Chat UI + SSE 串流、**本機推論效能實測** | Agent 協作、API 設計 |
-| **2** | Supabase Auth、資料庫與遷移、對話 CRUD、Onboarding、**評估集建立 + 模型選型實測** | Product mindset |
+| **2** | Supabase Auth、資料庫與遷移、對話 CRUD、Onboarding、**評估集建立 + 模型選型實測**、安全護欄（§10） | Product mindset |
 | **3** | RAG 灌入腳本與檢索、題庫 Quiz、學習進度、Dashboard | Schema 設計 |
 | **4** | **本機 → vLLM 遷移、量化效能報告**、雲端部署、容量與失敗模式文件 | Local inference、System design |
 
@@ -406,7 +407,7 @@ Consequences —— 換得什麼、犧牲什麼、何時需重新評估
 
 沿用 `FINMENTOR_PRD.md` §17 的十項，並將第 3 項「Responses are personalized」替換為可驗證的敘述，另補三項：
 
-3. **評估集通過率達到設定門檻**，且個人化差異可由不同 profile 的輸出比對佐證
+3. **評估集通過率不低於基準線**。門檻於第 2 週跑完首次基準後訂定——在取得任何資料之前設定數字只會是任意值。個人化則以相同問題搭配不同 profile 的輸出比對佐證
 11. **模型選型有實測數據佐證**（Qwen3-8B vs Llama-3-Taiwan-8B）
 12. **量化效能報告完成**（品質 vs 速度，M4 Air vs 租用 GPU）
 13. **容量分析與失敗模式文件完成**，數字來自實測
