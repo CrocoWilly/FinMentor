@@ -1,0 +1,43 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+
+# Build output
+dist/
+build/
+
+# Local data — knowledge base source files and model artifacts stay out of git
+knowledge/**/*.pdf
+*.gguf
+*.safetensors
+
+# Claude Code local-only settings (shared config belongs in .claude/settings.json)
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+.idea/
+*.swp
+
+# Logs / coverage
+*.log
+coverage/
+htmlcov/
+.coverage
