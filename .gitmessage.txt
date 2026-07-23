@@ -1,0 +1,21 @@
+# <type>(<scope>): <subject>   —— 祈使句、現在式、≤ 72 字
+#
+# <空一行>
+#
+# <body：為什麼這樣改，而非改了什麼。diff 已經說明改了什麼>
+#
+# <空一行>
+#
+# Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+#
+# ── type ─────────────────────────────────────────────
+#   feat      新功能
+#   fix       修正錯誤
+#   docs      僅文件
+#   test      僅測試
+#   refactor  不改行為的結構調整
+#   perf      效能
+#   chore     建置、相依、雜項
+# ── scope（本專案）───────────────────────────────────
+#   backend frontend db rag quiz llm infra eval docs
+# ─────────────────────────────────────────────────────
