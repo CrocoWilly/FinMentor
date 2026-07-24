@@ -1,4 +1,3 @@
-
 """Chat SSE endpoint: happy path and failure path (API_SPEC §13).
 
 Parses the streamed body into (event, data) pairs and asserts the lifecycle, so the test
