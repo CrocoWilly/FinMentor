@@ -1,0 +1,7 @@
+# pnpm 11 blocks packages' build scripts by default (supply-chain safety). These two are
+# trusted Next.js toolchain deps that legitimately need to compile:
+#   sharp         — native image optimisation used by next/image in production
+#   unrs-resolver — native module resolver used by eslint-config-next
+allowBuilds:
+  sharp: true
+  unrs-resolver: true
