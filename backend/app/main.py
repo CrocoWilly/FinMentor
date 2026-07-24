@@ -8,7 +8,7 @@ Shared singletons (settings, the LLM provider) live on `app.state`.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health
+from app.api.routes import chat, health
 from app.config import get_settings
 from app.providers.factory import build_llm_provider
 
@@ -34,6 +34,7 @@ def create_app() -> FastAPI:
     app.state.llm_provider = build_llm_provider(settings)
 
     app.include_router(health.router)
+    app.include_router(chat.router)
 
     return app
 
