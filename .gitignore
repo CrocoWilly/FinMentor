@@ -41,3 +41,6 @@ knowledge/**/*.pdf
 coverage/
 htmlcov/
 .coverage
+
+# Local dev runtime (logs, pidfiles from scripts/dev-up.sh)
+.dev/
