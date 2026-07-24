@@ -1,0 +1,35 @@
+# Local development dependencies.
+# Only stateful services live here; the FastAPI backend and Next.js frontend run on
+# the host (via uv / pnpm) for fast hot-reload. They connect to Postgres on localhost.
+#
+#   docker compose up -d      start Postgres in the background
+#   docker compose ps         see health status
+#   docker compose logs -f db tail logs
+#   docker compose down       stop and remove the container (data survives)
+#   docker compose down -v    also delete the volume (wipes all data)
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: finmentor-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # Host port is configurable to avoid clashing with a native Postgres on 5432.
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - finmentor_pgdata:/var/lib/postgresql/data
+      # Runs once, only when the data volume is first created.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  finmentor_pgdata:
