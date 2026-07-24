@@ -1,0 +1,33 @@
+[project]
+name = "finmentor-backend"
+version = "0.1.0"
+description = "FinMentor backend — FastAPI app (API / service / repository / providers)"
+requires-python = ">=3.12"
+
+dependencies = [
+    "fastapi>=0.115",           # web framework: routing, validation, OpenAPI docs
+    "uvicorn[standard]>=0.34",  # ASGI server that actually runs the app
+    "pydantic-settings>=2.7",   # typed settings loaded from environment / .env
+    "sqlalchemy[asyncio]>=2.0",  # ORM + async engine
+    "psycopg[binary]>=3.2",     # PostgreSQL driver (psycopg 3), async-capable
+    "httpx>=0.28",              # async HTTP client for calling model endpoints
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",     # run async test functions
+    "ruff>=0.9",                # linter + formatter
+]
+
+[tool.pytest.ini_options]
+# asyncio_mode=auto lets us write `async def test_...` without a decorator on each.
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]  # pycodestyle, pyflakes, isort, pyupgrade, bugbear

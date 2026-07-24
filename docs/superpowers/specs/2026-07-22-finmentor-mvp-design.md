@@ -347,6 +347,10 @@ MVP 需要：
 
 **量測指標**：併發數對應的 TTFT p50/p95、單串流吐字速率、錯誤率、佇列拒絕率。輸入須使用**真實長度的 prompt**（約 4000 token，含 RAG chunk），否則 prefill 負載嚴重失真。
 
+**腳本位置**：`backend/scripts/loadtest.py`（非原規劃的 repo 根目錄 `scripts/`）。實驗 A 是黑箱 HTTP 測試，實驗 B 與第 5 週的 `ingest.py` 皆使用後端工具鏈，集中於 `backend/scripts/` 較一致。
+
+**實驗 A 結果（2026-07-24，Epic 1）**：TTFT 在併發 1→40 幾乎持平（p50 404→428ms，+6%），錯誤率 0%。結論：後端管線非瓶頸，併發上限由模型/GPU 決定。完整報告見 [`docs/load-test-experiment-a.md`](../../load-test-experiment-a.md)。
+
 ### 11.2 延遲預算
 
 ```
