@@ -63,13 +63,13 @@ class Message(Base, TimestampMixin):
             "conversation_id", "client_message_id", name="uq_messages_conversation_client_msg"
         ),
         Index("ix_messages_conversation_created", "conversation_id", "created_at"),
-        CheckConstraint("role IN ('user', 'assistant', 'system')", name="ck_message_role"),
+        CheckConstraint("role IN ('user', 'assistant', 'system')", name="role"),
         CheckConstraint(
             "status IN ('pending', 'streaming', 'completed', 'failed', 'cancelled')",
-            name="ck_message_status",
+            name="status",
         ),
         CheckConstraint(
             "topic_source IS NULL OR topic_source IN ('rule', 'llm', 'user', 'unknown')",
-            name="ck_message_topic_source",
+            name="topic_source",
         ),
     )
