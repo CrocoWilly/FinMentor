@@ -27,8 +27,8 @@ class LearningProfile(Base, TimestampMixin):
     preferred_style: Mapped[str] = mapped_column(String, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("user_id", name="uq_learning_profiles_user_id"),
-        CheckConstraint(_in("experience_level", EXPERIENCE_LEVELS), name="ck_profile_experience"),
-        CheckConstraint(_in("learning_goal", LEARNING_GOALS), name="ck_profile_goal"),
-        CheckConstraint(_in("preferred_style", PREFERRED_STYLES), name="ck_profile_style"),
+        UniqueConstraint("user_id"),
+        CheckConstraint(_in("experience_level", EXPERIENCE_LEVELS), name="experience_level"),
+        CheckConstraint(_in("learning_goal", LEARNING_GOALS), name="learning_goal"),
+        CheckConstraint(_in("preferred_style", PREFERRED_STYLES), name="preferred_style"),
     )

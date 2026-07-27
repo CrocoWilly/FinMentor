@@ -28,7 +28,7 @@ class Conversation(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint(
             "title_source IN ('user', 'generated', 'fallback')",
-            name="ck_conversation_title_source",
+            name="title_source",
         ),
         # Partial index (design doc 5.7): covers exactly the list query — a user's
         # non-deleted conversations, newest first — and skips soft-deleted rows.
