@@ -20,6 +20,7 @@ consequences is an assertion, not a record.
 | [0008](0008-traditional-chinese-opencc.md) | Traditional-Chinese output via OpenCC post-processing | Accepted |
 | [0009](0009-quiz-driven-progress.md) | Learning progress is quiz-driven | Accepted |
 | [0010](0010-ownership-in-service-layer.md) | Ownership enforced in service layer, not RLS | Accepted |
+| [0011](0011-decoupled-identity-no-fk-to-auth-users.md) | Decoupled identity — no FK from `public.users` to `auth.users` | Accepted |
 
 See `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` for the design these
 decisions serve.
