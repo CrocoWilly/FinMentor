@@ -11,18 +11,22 @@ FAKE_SECRET = "fake-secret-for-tests-only-do-not-use-in-prod"
 def make_token(
     *,
     user_id: uuid.UUID | None = None,
-    email: str = "student@example.com",
+    email: str | None = None,
     secret: str = FAKE_SECRET,
     audience: str = "authenticated",
     exp_offset: int = 3600,
     **claims: object,
 ) -> str:
     """A signed JWT the FakeVerifier will accept. Override secret/exp_offset/claims to
-    build the invalid variants (bad signature, expired, missing sub, wrong audience)."""
+    build the invalid variants (bad signature, expired, missing sub, wrong audience).
+
+    Email defaults to one derived from the subject, so two distinct users in a single test
+    never collide on the UNIQUE(email) constraint."""
     now = int(time.time())
+    sub = str(user_id or uuid.uuid4())
     payload: dict = {
-        "sub": str(user_id or uuid.uuid4()),
-        "email": email,
+        "sub": sub,
+        "email": email if email is not None else f"{sub}@example.com",
         "aud": audience,
         "iat": now,
         "exp": now + exp_offset,
