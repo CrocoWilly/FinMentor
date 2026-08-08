@@ -4,10 +4,6 @@
 #
 # <body：為什麼這樣改，而非改了什麼。diff 已經說明改了什麼>
 #
-# <空一行>
-#
-# Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
-#
 # ── type ─────────────────────────────────────────────
 #   feat      新功能
 #   fix       修正錯誤
