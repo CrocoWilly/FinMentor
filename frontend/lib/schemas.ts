@@ -1,0 +1,47 @@
+// Zod schemas mirroring the backend's Pydantic Literal contracts (app/schemas/*.py).
+// Client-side validation is for UX — the backend re-validates and is the real defence.
+// Keeping the enums here in one place means the onboarding form and the API types agree.
+import { z } from "zod";
+
+export const experienceLevels = [
+  "beginner",
+  "basic_knowledge",
+  "completed_finance_course",
+] as const;
+
+export const learningGoals = [
+  "personal_finance",
+  "investment_basics",
+  "financial_products",
+  "financial_news",
+] as const;
+
+export const preferredStyles = [
+  "real_life_examples",
+  "concise_bullets",
+  "mathematical_explanation",
+] as const;
+
+export const profileSchema = z.object({
+  experience_level: z.enum(experienceLevels),
+  learning_goal: z.enum(learningGoals),
+  preferred_style: z.enum(preferredStyles),
+});
+
+export type ProfileInput = z.infer<typeof profileSchema>;
+
+export interface ProfileResponse extends ProfileInput {
+  id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  title_source: string;
+  model_provider: string | null;
+  model_name: string | null;
+  created_at: string;
+  updated_at: string;
+}

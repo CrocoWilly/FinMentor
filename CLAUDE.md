@@ -117,7 +117,11 @@ finmentor/
 ## Conventions
 
 - **Commits**: Conventional Commits (`type(scope): subject`). Body explains *why*,
-  not *what*. Template in `.gitmessage.txt`. Co-author line on every commit.
+  not *what*. Template in `.gitmessage.txt`.
+- **No AI attribution anywhere**: never add a `Co-Authored-By: Claude` (or any AI)
+  trailer, a "Generated with Claude Code" line, or any similar credit to commits, PR
+  descriptions, PR/issue comments, code, or docs. This includes the GitHub co-author
+  field — commits and PRs must not list Claude (or any AI) as an author or co-author.
 - **Branches**: one feature branch per epic (`feat/epic-N-name`), merged via PR with
   `--no-ff`. No direct commits to `main`.
 - **Naming**: Python `snake_case`; TypeScript `camelCase` for values,

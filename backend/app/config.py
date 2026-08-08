@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     mock_first_token_delay_ms: int = 0
     mock_inter_token_delay_ms: int = 0
 
+    # Authentication. The backend never issues tokens — Supabase does — it only *verifies*
+    # a JWT and derives identity from it. The verifier is config-selected, mirroring the LLM
+    # seam: "supabase" verifies real tokens; "fake" self-signs with a local secret for tests
+    # and offline dev (ADR-0003). The factory refuses "fake" in production.
+    auth_provider: str = "fake"
+    supabase_url: str | None = None  # e.g. https://<project>.supabase.co
+    supabase_jwt_audience: str = "authenticated"  # Supabase access tokens carry this aud
+    fake_jwt_secret: str = "fake-secret-for-tests-only-do-not-use-in-prod"
+
 
 @lru_cache
 def get_settings() -> Settings:
