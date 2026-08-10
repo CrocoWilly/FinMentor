@@ -51,3 +51,19 @@ class ConversationNotFoundError(NotFoundError):
     # never leaks the existence of another user's conversation (design doc §5, ADR-0010).
     code = "CONVERSATION_NOT_FOUND"
     default_message = "Conversation not found."
+
+
+class DuplicateMessageError(AppError):
+    # A retried client_message_id (design doc §6.2): return 409 with the ids of the
+    # already-created messages so the client can fetch the existing result via GET.
+    code = "DUPLICATE_MESSAGE"
+    status_code = 409
+    default_message = "This message was already submitted."
+
+    def __init__(self, user_message_id, assistant_message_id) -> None:
+        super().__init__(
+            details={
+                "user_message_id": str(user_message_id),
+                "assistant_message_id": str(assistant_message_id),
+            }
+        )
