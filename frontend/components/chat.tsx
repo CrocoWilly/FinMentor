@@ -1,28 +1,106 @@
 "use client";
 
-// The Epic 1 chat UI, unchanged in behaviour — its streaming logic is untouched this epic
-// (Epic 3 fuses it with persistence). Extracted from app/page.tsx so the page can act as
-// the auth/profile gate and render this only once the user is fully onboarded.
+// Conversation-bound chat: a sidebar lists the user's conversations; the main pane shows
+// the selected conversation's history (loaded from the backend) and streams new turns into
+// it. Streaming logic is bound to a conversation id and attaches a client_message_id.
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { useChatStream } from "@/hooks/use-chat-stream";
+import { useConversations } from "@/hooks/use-conversations";
+import { useMessages } from "@/hooks/use-messages";
+import { type ChatMetadata, streamMessage } from "@/lib/chat-stream";
+import type { MessageDTO } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/client";
 
+interface UIMessage {
+  role: "user" | "assistant";
+  content: string;
+  metadata?: ChatMetadata;
+  error?: string;
+}
+
+function uuid(): string {
+  return crypto.randomUUID();
+}
+
 export function Chat() {
-  const { messages, isStreaming, send, cancel } = useChatStream();
+  const queryClient = useQueryClient();
+  const { conversations, createConversation, deleteConversation } = useConversations();
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const { data: history } = useMessages(activeId);
+
+  const [live, setLive] = useState<UIMessage[]>([]);
   const [input, setInput] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Show persisted history for the active conversation; live overlays it while streaming.
+  const messages: UIMessage[] = live.length
+    ? live
+    : (history?.items ?? []).map((m: MessageDTO) => ({
+        role: m.role === "user" ? "user" : "assistant",
+        content: m.content,
+      }));
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [messages]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed || isStreaming) return;
-    send(trimmed);
+  // Switching conversations clears the live overlay so the freshly-loaded history shows.
+  const select = (id: string | null) => {
+    setActiveId(id);
+    setLive([]);
+  };
+
+  const newConversation = async () => {
+    const conv = await createConversation();
+    select(conv.id);
+  };
+
+  const send = async () => {
+    const content = input.trim();
+    if (!content || isStreaming || !activeId) return;
     setInput("");
+    setIsStreaming(true);
+
+    const base: UIMessage[] = [
+      ...messages,
+      { role: "user", content },
+      { role: "assistant", content: "" },
+    ];
+    setLive(base);
+    const patchLast = (patch: (m: UIMessage) => UIMessage) =>
+      setLive((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = patch(next[next.length - 1]);
+        return next;
+      });
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      for await (const ev of streamMessage(activeId, content, uuid(), controller.signal)) {
+        if (ev.event === "token") {
+          patchLast((m) => ({ ...m, content: m.content + ev.data.content }));
+        } else if (ev.event === "metadata") {
+          patchLast((m) => ({ ...m, metadata: ev.data }));
+        } else if (ev.event === "error") {
+          patchLast((m) => ({ ...m, error: ev.data.message }));
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        patchLast((m) => ({ ...m, error: "連線中斷，請重試。" }));
+      }
+    } finally {
+      setIsStreaming(false);
+      abortRef.current = null;
+      // Persisted history is now authoritative; refresh it and the sidebar (auto-title).
+      await queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      setLive([]);
+    }
   };
 
   const signOut = async () => {
@@ -31,87 +109,127 @@ export function Chat() {
   };
 
   return (
-    <main className="mx-auto flex h-dvh w-full max-w-2xl flex-col">
-      <header className="flex items-center justify-between border-b border-black/10 px-4 py-3 dark:border-white/10">
-        <div>
-          <h1 className="text-lg font-semibold">FinMentor</h1>
-          <p className="text-xs text-black/50 dark:text-white/50">個人 AI 財經導師</p>
+    <div className="mx-auto flex h-dvh w-full max-w-5xl">
+      {/* Sidebar */}
+      <aside className="flex w-64 flex-col border-r border-black/10 dark:border-white/10">
+        <button
+          onClick={newConversation}
+          className="m-3 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white"
+        >
+          + 新對話
+        </button>
+        <div className="flex-1 overflow-y-auto px-2">
+          {conversations.map((c) => (
+            <div key={c.id} className="group flex items-center">
+              <button
+                onClick={() => select(c.id)}
+                className={`flex-1 truncate rounded px-2 py-2 text-left text-sm ${
+                  c.id === activeId
+                    ? "bg-black/10 dark:bg-white/15"
+                    : "hover:bg-black/5 dark:hover:bg-white/10"
+                }`}
+              >
+                {c.title}
+              </button>
+              <button
+                onClick={async () => {
+                  await deleteConversation(c.id);
+                  if (activeId === c.id) select(null);
+                }}
+                className="px-2 text-black/30 opacity-0 group-hover:opacity-100 dark:text-white/30"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         </div>
         <button
           onClick={signOut}
-          className="text-sm text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"
+          className="m-3 text-left text-sm text-black/50 dark:text-white/50"
         >
           登出
         </button>
-      </header>
+      </aside>
 
-      <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
-        {messages.length === 0 && (
-          <p className="mt-20 text-center text-sm text-black/40 dark:text-white/40">
-            試著問：「什麼是 ETF？」
-          </p>
-        )}
+      {/* Main pane */}
+      <main className="flex flex-1 flex-col">
+        <header className="border-b border-black/10 px-4 py-3 dark:border-white/10">
+          <h1 className="text-lg font-semibold">FinMentor</h1>
+          <p className="text-xs text-black/50 dark:text-white/50">個人 AI 財經導師</p>
+        </header>
 
-        {messages.map((message, i) => (
-          <div
-            key={i}
-            className={message.role === "user" ? "flex justify-end" : "flex justify-start"}
-          >
-            <div
-              className={
-                message.role === "user"
-                  ? "max-w-[85%] rounded-2xl bg-blue-600 px-4 py-2 text-white"
-                  : "max-w-[85%] rounded-2xl bg-black/5 px-4 py-2 dark:bg-white/10"
-              }
-            >
-              <p className="whitespace-pre-wrap break-words">
-                {message.content}
-                {message.role === "assistant" &&
-                  isStreaming &&
-                  i === messages.length - 1 &&
-                  !message.error && <span className="animate-pulse">▋</span>}
-              </p>
-
-              {message.error && <p className="mt-1 text-sm text-red-500">{message.error}</p>}
-
-              {message.metadata && (
-                <p className="mt-1 text-[11px] text-black/40 dark:text-white/40">
-                  {message.metadata.tokens_per_second} tok/s · 首字{" "}
-                  {message.metadata.time_to_first_token_ms}ms · {message.metadata.provider}
-                </p>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <form onSubmit={handleSubmit} className="border-t border-black/10 p-4 dark:border-white/10">
-        <div className="flex gap-2">
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="輸入你的問題…"
-            className="flex-1 rounded-full border border-black/15 bg-transparent px-4 py-2 outline-none focus:border-blue-500 dark:border-white/20"
-          />
-          {isStreaming ? (
-            <button
-              type="button"
-              onClick={cancel}
-              className="rounded-full bg-black/10 px-5 py-2 font-medium dark:bg-white/15"
-            >
-              停止
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!input.trim()}
-              className="rounded-full bg-blue-600 px-5 py-2 font-medium text-white disabled:opacity-40"
-            >
-              送出
-            </button>
+        <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
+          {!activeId && (
+            <p className="mt-20 text-center text-sm text-black/40 dark:text-white/40">
+              選擇左側對話，或按「+ 新對話」開始。
+            </p>
           )}
+          {messages.map((message, i) => (
+            <div
+              key={i}
+              className={message.role === "user" ? "flex justify-end" : "flex justify-start"}
+            >
+              <div
+                className={
+                  message.role === "user"
+                    ? "max-w-[85%] rounded-2xl bg-blue-600 px-4 py-2 text-white"
+                    : "max-w-[85%] rounded-2xl bg-black/5 px-4 py-2 dark:bg-white/10"
+                }
+              >
+                <p className="whitespace-pre-wrap break-words">
+                  {message.content}
+                  {message.role === "assistant" &&
+                    isStreaming &&
+                    i === messages.length - 1 &&
+                    !message.error && <span className="animate-pulse">▋</span>}
+                </p>
+                {message.error && <p className="mt-1 text-sm text-red-500">{message.error}</p>}
+                {message.metadata && (
+                  <p className="mt-1 text-[11px] text-black/40 dark:text-white/40">
+                    {message.metadata.tokens_per_second} tok/s · 首字{" "}
+                    {message.metadata.time_to_first_token_ms}ms · {message.metadata.provider}
+                  </p>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
-      </form>
-    </main>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+          className="border-t border-black/10 p-4 dark:border-white/10"
+        >
+          <div className="flex gap-2">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              disabled={!activeId}
+              placeholder={activeId ? "輸入你的問題…" : "先選擇或建立一個對話"}
+              className="flex-1 rounded-full border border-black/15 bg-transparent px-4 py-2 outline-none focus:border-blue-500 disabled:opacity-50 dark:border-white/20"
+            />
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                className="rounded-full bg-black/10 px-5 py-2 font-medium dark:bg-white/15"
+              >
+                停止
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim() || !activeId}
+                className="rounded-full bg-blue-600 px-5 py-2 font-medium text-white disabled:opacity-40"
+              >
+                送出
+              </button>
+            )}
+          </div>
+        </form>
+      </main>
+    </div>
   );
 }
