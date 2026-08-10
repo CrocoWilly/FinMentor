@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models.message import Message
 from app.errors import ConversationNotFoundError, DuplicateMessageError
+from app.pagination import decode_cursor, encode_cursor
 from app.providers.base import ChatMessage, LLMProvider
 from app.repository import conversation_repo, message_repo
 from app.service.chat import build_metadata
@@ -157,3 +159,26 @@ async def stream_turn(
     if status == "completed":
         yield "metadata", metadata
     yield "done", {"assistant_message_id": str(prepared.assistant_message_id), "status": status}
+
+
+async def list_messages(
+    session: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID,
+    limit: int,
+    cursor: str | None,
+) -> tuple[list[Message], str | None]:
+    conversation = await conversation_repo.get_owned(session, conversation_id, user_id)
+    if conversation is None:
+        raise ConversationNotFoundError()
+    decoded = decode_cursor(cursor) if cursor else None
+    rows = await message_repo.list_by_conversation(
+        session, conversation_id=conversation_id, limit=limit, cursor=decoded
+    )
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        last = rows[-1]
+        next_cursor = encode_cursor(last.created_at, last.id)
+    return rows, next_cursor
