@@ -68,3 +68,22 @@ async def soft_delete(
         .values(deleted_at=func.now())
     )
     return result.rowcount > 0
+
+
+async def update_title(
+    session: AsyncSession, *, conversation_id: uuid.UUID, title: str, title_source: str
+) -> None:
+    await session.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation_id)
+        .values(title=title, title_source=title_source, updated_at=func.now())
+    )
+
+
+async def bump_updated_at(session: AsyncSession, *, conversation_id: uuid.UUID) -> None:
+    """Move the conversation to the top of the recency-sorted list after activity."""
+    await session.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation_id)
+        .values(updated_at=func.now())
+    )
