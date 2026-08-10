@@ -9,6 +9,7 @@ from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.session import async_session
 from app.errors import ConversationNotFoundError, DuplicateMessageError
+from app.providers.mock import MockProvider
 from app.repository import conversation_repo, user_repo
 from app.service import message_service
 
@@ -80,3 +81,84 @@ async def test_prepare_turn_duplicate_raises_with_ids():
             )
         )
     assert count == 1
+
+
+class _FailingProvider:
+    name = "failing"
+
+    async def stream_chat(self, messages, *, model=None):
+        yield "ETF "
+        raise RuntimeError("boom")
+
+
+async def _collect(gen):
+    return [ev async for ev in gen]
+
+
+async def _never() -> bool:
+    return False
+
+
+def _after_two():
+    calls = {"n": 0}
+
+    async def check() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2  # disconnect after the first couple of tokens
+
+    return check
+
+
+async def test_stream_turn_completed_writes_full_text():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="q", client_message_id=uuid.uuid4()
+        )
+    provider = MockProvider(response="ETF", first_token_delay_ms=0, inter_token_delay_ms=0)
+    async with async_session() as s:
+        events = await _collect(
+            message_service.stream_turn(s, provider, prepared, is_disconnected=_never)
+        )
+    names = [n for n, _ in events]
+    assert names[0] == "start"
+    assert "metadata" in names and names[-1] == "done"
+    async with async_session() as s:
+        msg = await s.get(Message, prepared.assistant_message_id)
+    assert msg.content == "ETF"
+    assert msg.status == "completed"
+
+
+async def test_stream_turn_cancel_preserves_partial():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="q", client_message_id=uuid.uuid4()
+        )
+    provider = MockProvider(response="ETFABC", first_token_delay_ms=0, inter_token_delay_ms=0)
+    async with async_session() as s:
+        await _collect(
+            message_service.stream_turn(s, provider, prepared, is_disconnected=_after_two())
+        )
+    async with async_session() as s:
+        msg = await s.get(Message, prepared.assistant_message_id)
+    assert msg.status == "cancelled"
+    assert 0 < len(msg.content) < len("ETFABC")  # partial preserved
+
+
+async def test_stream_turn_failure_marks_failed_and_keeps_user_message():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="q", client_message_id=uuid.uuid4()
+        )
+    async with async_session() as s:
+        events = await _collect(
+            message_service.stream_turn(s, _FailingProvider(), prepared, is_disconnected=_never)
+        )
+    assert events[-1][0] == "error"
+    async with async_session() as s:
+        assistant = await s.get(Message, prepared.assistant_message_id)
+        user = await s.get(Message, prepared.user_message_id)
+    assert assistant.status == "failed"
+    assert user.status == "completed"  # user message intact

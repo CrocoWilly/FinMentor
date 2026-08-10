@@ -5,14 +5,18 @@ error (ownership 404, duplicate 409) and persists the user message + assistant p
 stream_turn (Task 6) streams tokens and finalizes exactly once.
 """
 
+import time
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ConversationNotFoundError, DuplicateMessageError
+from app.providers.base import ChatMessage, LLMProvider
 from app.repository import conversation_repo, message_repo
+from app.service.chat import build_metadata
 
 TITLE_MAX_LEN = 30
 
@@ -81,3 +85,75 @@ async def prepare_turn(
         assistant_message_id=assistant_placeholder.id,
         content=content,
     )
+
+
+async def stream_turn(
+    session: AsyncSession,
+    provider: LLMProvider,
+    prepared: PreparedTurn,
+    *,
+    is_disconnected: Callable[[], Awaitable[bool]],
+    model: str | None = None,
+) -> AsyncIterator[tuple[str, dict]]:
+    """Stream tokens and finalize the assistant message exactly once. Three outcomes —
+    completed / cancelled / failed — converge on a single finalize call (design doc §5)."""
+    yield "start", {
+        "user_message_id": str(prepared.user_message_id),
+        "assistant_message_id": str(prepared.assistant_message_id),
+    }
+
+    partial = ""
+    tokens = 0
+    start = time.monotonic()
+    first_token_at: float | None = None
+    status = "completed"
+
+    try:
+        async for chunk in provider.stream_chat(
+            [ChatMessage(role="user", content=prepared.content)], model=model
+        ):
+            if await is_disconnected():
+                status = "cancelled"
+                break
+            if first_token_at is None:
+                first_token_at = time.monotonic()
+            tokens += 1
+            partial += chunk
+            yield "token", {"content": chunk}
+    except Exception:
+        status = "failed"
+
+    end = time.monotonic()
+    first_token_at = first_token_at or end
+    metadata = build_metadata(
+        provider_name=provider.name,
+        model=model,
+        start=start,
+        first_token_at=first_token_at,
+        end=end,
+        tokens_generated=tokens,
+    )
+
+    # Single finalize — same write path for every outcome, only status/content differ.
+    await message_repo.finalize_assistant(
+        session,
+        message_id=prepared.assistant_message_id,
+        content=partial,
+        status=status,
+        provider=provider.name,
+        model=model,
+        ttft_ms=metadata["time_to_first_token_ms"],
+        total_ms=metadata["total_latency_ms"],
+        tokens=tokens,
+        tps=metadata["tokens_per_second"],
+    )
+    await session.commit()
+
+    if status == "failed":
+        # Never leak internals (API_SPEC §12.6); the user message is already safe.
+        yield "error", {"code": "INTERNAL_ERROR", "message": "The model failed to respond."}
+        return
+
+    if status == "completed":
+        yield "metadata", metadata
+    yield "done", {"assistant_message_id": str(prepared.assistant_message_id), "status": status}
