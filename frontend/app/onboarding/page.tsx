@@ -13,6 +13,7 @@ import {
   preferredStyles,
   profileSchema,
   type ProfileInput,
+  type ProfileResponse,
 } from "@/lib/schemas";
 
 const LABELS = {
@@ -68,12 +69,14 @@ export default function OnboardingPage() {
     setBusy(true);
     setError(null);
     try {
-      await apiFetch("/api/learning/profile", {
+      const profile = await apiFetch<ProfileResponse>("/api/learning/profile", {
         method: "PUT",
         body: JSON.stringify(parsed.data),
       });
-      // Refresh the cached profile so the gate now sees it, then enter the app.
-      await queryClient.invalidateQueries({ queryKey: ["profile"] });
+      // Seed the cache with the created profile (not invalidate-then-refetch): navigating to
+      // "/" reads the profile synchronously, so the home gate never sees a stale null and
+      // bounces back here. A refetch would race the navigation.
+      queryClient.setQueryData(["profile"], profile);
       router.replace("/");
     } catch {
       setError("儲存失敗,請再試一次。");
