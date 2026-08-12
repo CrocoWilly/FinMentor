@@ -41,6 +41,19 @@ export function Chat() {
     : (history?.items ?? []).map((m: MessageDTO) => ({
         role: m.role === "user" ? "user" : "assistant",
         content: m.content,
+        // Carry the persisted metrics so the tok/s line still shows after streaming ends
+        // and the view switches from the live overlay to the loaded history.
+        metadata:
+          m.tokens_per_second != null
+            ? {
+                provider: m.model_provider ?? "",
+                model: null,
+                time_to_first_token_ms: m.time_to_first_token_ms ?? 0,
+                total_latency_ms: 0,
+                tokens_generated: 0,
+                tokens_per_second: Number(m.tokens_per_second),
+              }
+            : undefined,
       }));
 
   useEffect(() => {
