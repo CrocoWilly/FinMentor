@@ -8,9 +8,17 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Default mock answer: a short Traditional-Chinese sentence, so streaming and the UI can
-# be developed without loading a model.
-DEFAULT_MOCK_RESPONSE = "ETF 是一種在證券交易所買賣的基金，內含一籃子資產，可分散單一標的的風險。"
+# Default mock answer: a multi-sentence Traditional-Chinese explanation in the voice of a
+# financial mentor, so streaming and the UI can be developed without loading a model and the
+# typewriter effect is actually visible over a realistic length of text.
+DEFAULT_MOCK_RESPONSE = (
+    "ETF（指數股票型基金）是一種在證券交易所買賣的基金，它把資金投入一籃子資產。"
+    "以追蹤台灣 50 指數的 ETF 為例，你買進一股，就等於同時持有 50 家公司的股票。"
+    "因為資金分散在許多標的上，單一公司的漲跌對整體的影響有限，這就是「分散風險」的效果。"
+    "ETF 的管理費通常比主動型基金低，交易方式也和股票一樣方便，"
+    "很適合想參與市場、又不想花大量時間挑選個股的初學者。"
+    "不過要提醒你：分散風險不等於沒有風險，當整體市場下跌時，ETF 一樣會跟著受影響。"
+)
 
 
 class Settings(BaseSettings):
