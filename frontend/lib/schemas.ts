@@ -45,3 +45,14 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
 }
+
+export interface MessageDTO {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  status: string;
+  tokens_per_second: number | null;
+  time_to_first_token_ms: number | null;
+  model_provider: string | null;
+  created_at: string;
+}

@@ -16,6 +16,30 @@ from app.providers.base import ChatMessage, LLMProvider
 ChatEvent = tuple[str, dict]
 
 
+def build_metadata(
+    *,
+    provider_name: str,
+    model: str | None,
+    start: float,
+    first_token_at: float,
+    end: float,
+    tokens_generated: int,
+) -> dict:
+    """The metadata payload reported after a turn (API_SPEC §7.2). Shared by the anonymous
+    Epic 1 stream and the persisted Epic 3 turn so the shape stays identical."""
+    generation_seconds = end - first_token_at
+    return {
+        "provider": provider_name,
+        "model": model,
+        "time_to_first_token_ms": int((first_token_at - start) * 1000),
+        "total_latency_ms": int((end - start) * 1000),
+        "tokens_generated": tokens_generated,
+        "tokens_per_second": round(tokens_generated / generation_seconds, 2)
+        if generation_seconds > 0
+        else 0.0,
+    }
+
+
 async def stream_chat_events(
     provider: LLMProvider,
     messages: list[ChatMessage],
@@ -37,18 +61,14 @@ async def stream_chat_events(
     end = time.monotonic()
     # If nothing streamed, fall back to end so timings stay well-defined.
     first_token_at = first_token_at or end
-    generation_seconds = end - first_token_at
 
-    yield "metadata", {
-        "provider": provider.name,
-        "model": model,
-        "time_to_first_token_ms": int((first_token_at - start) * 1000),
-        "total_latency_ms": int((end - start) * 1000),
-        "tokens_generated": tokens_generated,
-        # Guard against divide-by-zero when generation was instantaneous.
-        "tokens_per_second": round(tokens_generated / generation_seconds, 2)
-        if generation_seconds > 0
-        else 0.0,
-    }
+    yield "metadata", build_metadata(
+        provider_name=provider.name,
+        model=model,
+        start=start,
+        first_token_at=first_token_at,
+        end=end,
+        tokens_generated=tokens_generated,
+    )
 
     yield "done", {"status": "completed"}  # Epic 3 adds assistant_message_id.

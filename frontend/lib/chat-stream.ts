@@ -1,19 +1,9 @@
-// Consumes the backend's SSE chat stream.
-//
-// We use fetch + ReadableStream, not the browser's native EventSource, because EventSource
-// is GET-only and cannot send a request body or custom headers — and we POST the message
-// (and will later add an Authorization header). See ADR-0001. This means we parse the SSE
-// wire format (frames separated by a blank line, each with `event:` and `data:` lines)
-// ourselves.
+// Streams a persisted chat turn from POST /api/conversations/{id}/messages.
+// fetch + ReadableStream (not EventSource) so we can POST, send the Authorization header,
+// and a client_message_id body (ADR-0001). Frame parsing is unchanged from Epic 1.
+import { createClient } from "@/lib/supabase/client";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
-
-export type ChatEvent =
-  | { event: "start"; data: Record<string, unknown> }
-  | { event: "token"; data: { content: string } }
-  | { event: "metadata"; data: ChatMetadata }
-  | { event: "done"; data: { status: string } }
-  | { event: "error"; data: { code: string; message: string } };
 
 export interface ChatMetadata {
   provider: string;
@@ -23,6 +13,13 @@ export interface ChatMetadata {
   tokens_generated: number;
   tokens_per_second: number;
 }
+
+export type ChatEvent =
+  | { event: "start"; data: { user_message_id: string; assistant_message_id: string } }
+  | { event: "token"; data: { content: string } }
+  | { event: "metadata"; data: ChatMetadata }
+  | { event: "done"; data: { assistant_message_id: string; status: string } }
+  | { event: "error"; data: { code: string; message: string } };
 
 function parseFrame(frame: string): ChatEvent | null {
   let event = "";
@@ -35,17 +32,30 @@ function parseFrame(frame: string): ChatEvent | null {
   return { event, data: JSON.parse(data) } as ChatEvent;
 }
 
-export async function* streamChat(
+export async function* streamMessage(
+  conversationId: string,
   content: string,
+  clientMessageId: string,
   signal: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
-  const response = await fetch(`${API_BASE}/api/chat/stream`, {
+  const {
+    data: { session },
+  } = await createClient().auth.getSession();
+
+  const response = await fetch(`${API_BASE}/api/conversations/${conversationId}/messages`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    headers: {
+      "Content-Type": "application/json",
+      ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    },
+    body: JSON.stringify({ content, client_message_id: clientMessageId }),
     signal,
   });
 
+  if (response.status === 409) {
+    // Duplicate submission — the turn already exists; caller should reload history.
+    throw new Error("DUPLICATE");
+  }
   if (!response.ok || !response.body) {
     throw new Error(`Stream request failed: ${response.status}`);
   }
@@ -57,13 +67,9 @@ export async function* streamChat(
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-
     buffer += decoder.decode(value, { stream: true });
-    // A frame ends at a blank line. The last piece may be incomplete, so hold it back
-    // in the buffer until the next chunk completes it.
     const frames = buffer.split("\n\n");
     buffer = frames.pop() ?? "";
-
     for (const frame of frames) {
       if (!frame.trim()) continue;
       const parsed = parseFrame(frame);
