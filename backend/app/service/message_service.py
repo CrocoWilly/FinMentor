@@ -17,10 +17,14 @@ from app.db.models.message import Message
 from app.errors import ConversationNotFoundError, DuplicateMessageError
 from app.pagination import decode_cursor, encode_cursor
 from app.providers.base import ChatMessage, LLMProvider
-from app.repository import conversation_repo, message_repo
+from app.repository import conversation_repo, message_repo, profile_repo
+from app.service import prompt
 from app.service.chat import build_metadata
 
 TITLE_MAX_LEN = 30
+# How many prior messages are replayed to the stateless model each turn (design D10).
+# Bounded so the prompt (and prefill latency on the M4) stays predictable.
+HISTORY_LIMIT = 6
 
 
 @dataclass
@@ -28,6 +32,7 @@ class PreparedTurn:
     user_message_id: uuid.UUID
     assistant_message_id: uuid.UUID
     content: str
+    llm_messages: list[ChatMessage]
 
 
 async def prepare_turn(
@@ -42,6 +47,13 @@ async def prepare_turn(
     conversation = await conversation_repo.get_owned(session, conversation_id, user_id)
     if conversation is None:
         raise ConversationNotFoundError()
+
+    # Read the prompt inputs BEFORE inserting this turn's user message, so the history is
+    # strictly the prior turns and the current question is appended exactly once.
+    profile = await profile_repo.get(session, user_id)
+    history = await message_repo.recent_by_conversation(
+        session, conversation_id=conversation_id, limit=HISTORY_LIMIT
+    )
 
     # Idempotency: insert-and-catch. A retried client_message_id hits the unique constraint;
     # we roll back and report the already-created ids (design doc §6.2).
@@ -86,6 +98,7 @@ async def prepare_turn(
         user_message_id=user_message.id,
         assistant_message_id=assistant_placeholder.id,
         content=content,
+        llm_messages=prompt.build_messages(profile, history, content),
     )
 
 
