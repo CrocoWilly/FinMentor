@@ -62,3 +62,16 @@ async def test_placeholder_finalize_and_list_chronological():
     assert [m.role for m in rows] == ["user", "assistant"]  # oldest-first
     assert rows[1].content == "ans"
     assert rows[1].status == "completed"
+
+
+async def test_recent_by_conversation_returns_last_n_oldest_first():
+    conv_id = await _conversation()
+    async with async_session() as s:
+        for i in range(5):
+            await message_repo.insert_user_message(
+                s, conversation_id=conv_id, client_message_id=uuid.uuid4(), content=f"q{i}"
+            )
+        await s.commit()
+    async with async_session() as s:
+        rows = await message_repo.recent_by_conversation(s, conversation_id=conv_id, limit=3)
+    assert [m.content for m in rows] == ["q2", "q3", "q4"]  # last 3, oldest-first
