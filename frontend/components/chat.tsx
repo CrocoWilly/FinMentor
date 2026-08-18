@@ -215,6 +215,9 @@ export function Chat() {
           }}
           className="border-t border-black/10 p-4 dark:border-white/10"
         >
+          <p className="pb-2 text-center text-[11px] text-black/40 dark:text-white/40">
+            FinMentor 提供的是理財觀念教學，非投資建議。
+          </p>
           <div className="flex gap-2">
             <input
               value={input}
