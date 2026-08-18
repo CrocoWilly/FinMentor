@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     llm_provider: str = "mock"
     llm_base_url: str | None = None
     llm_model: str | None = None
+    llm_api_key: str | None = None
+    # Generous default: the M4's prefill is slow, so first-token latency can be tens of
+    # seconds; too short a timeout would kill legitimate slow responses (design §4.4/§7).
+    llm_timeout_s: float = 120.0
 
     # MockProvider shaping — lets it imitate a real model's timing for load-test
     # experiment A (design doc §11.5). 0 = as fast as possible.
