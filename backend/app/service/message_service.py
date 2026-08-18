@@ -17,6 +17,7 @@ from app.db.models.message import Message
 from app.errors import ConversationNotFoundError, DuplicateMessageError
 from app.pagination import decode_cursor, encode_cursor
 from app.providers.base import ChatMessage, LLMProvider
+from app.providers.errors import ProviderError
 from app.repository import conversation_repo, message_repo, profile_repo
 from app.service import prompt
 from app.service.chat import build_metadata
@@ -122,11 +123,10 @@ async def stream_turn(
     start = time.monotonic()
     first_token_at: float | None = None
     status = "completed"
+    error_code = "INTERNAL_ERROR"
 
     try:
-        async for chunk in provider.stream_chat(
-            [ChatMessage(role="user", content=prepared.content)], model=model
-        ):
+        async for chunk in provider.stream_chat(prepared.llm_messages, model=model):
             if await is_disconnected():
                 status = "cancelled"
                 break
@@ -135,6 +135,11 @@ async def stream_turn(
             tokens += 1
             partial += chunk
             yield "token", {"content": chunk}
+    except ProviderError as exc:
+        # Expected backend failures carry their own SSE code, so the client can tell
+        # "the model is down" from "we broke" (API_SPEC §3).
+        status = "failed"
+        error_code = exc.code
     except Exception:
         status = "failed"
 
@@ -166,7 +171,14 @@ async def stream_turn(
 
     if status == "failed":
         # Never leak internals (API_SPEC §12.6); the user message is already safe.
-        yield "error", {"code": "INTERNAL_ERROR", "message": "The model failed to respond."}
+        messages_by_code = {
+            "LLM_UNAVAILABLE": "模型暫時無法使用，請稍後再試。",
+            "LLM_TIMEOUT": "模型回應逾時，請重試。",
+        }
+        yield "error", {
+            "code": error_code,
+            "message": messages_by_code.get(error_code, "The model failed to respond."),
+        }
         return
 
     if status == "completed":

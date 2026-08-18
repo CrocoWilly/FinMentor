@@ -9,6 +9,7 @@ from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.session import async_session
 from app.errors import ConversationNotFoundError, DuplicateMessageError
+from app.providers.errors import LLMTimeoutError
 from app.providers.mock import MockProvider
 from app.repository import conversation_repo, profile_repo, user_repo
 from app.service import message_service
@@ -190,3 +191,30 @@ async def test_stream_turn_failure_marks_failed_and_keeps_user_message():
         user = await s.get(Message, prepared.user_message_id)
     assert assistant.status == "failed"
     assert user.status == "completed"  # user message intact
+
+
+class _TimingOutProvider:
+    name = "openai_compatible"
+
+    async def stream_chat(self, messages, *, model=None):
+        yield "部分"
+        raise LLMTimeoutError("slow")
+
+
+async def test_stream_turn_maps_provider_timeout_to_llm_timeout_code():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="q", client_message_id=uuid.uuid4()
+        )
+    async with async_session() as s:
+        events = await _collect(
+            message_service.stream_turn(s, _TimingOutProvider(), prepared, is_disconnected=_never)
+        )
+    name, data = events[-1]
+    assert name == "error"
+    assert data["code"] == "LLM_TIMEOUT"
+    async with async_session() as s:
+        msg = await s.get(Message, prepared.assistant_message_id)
+    assert msg.status == "failed"
+    assert msg.content == "部分"  # partial preserved
