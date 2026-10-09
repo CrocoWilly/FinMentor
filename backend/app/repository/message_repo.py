@@ -120,3 +120,18 @@ async def list_by_conversation(
         )
     stmt = stmt.order_by(Message.created_at.asc(), Message.id.asc()).limit(limit + 1)
     return list(await session.scalars(stmt))
+
+
+async def recent_by_conversation(
+    session: AsyncSession, *, conversation_id: uuid.UUID, limit: int
+) -> list[Message]:
+    """The most recent `limit` messages, returned oldest-first (for prompt history)."""
+    stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(limit)
+    )
+    rows = list(await session.scalars(stmt))
+    rows.reverse()
+    return rows

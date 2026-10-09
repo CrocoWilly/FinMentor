@@ -13,6 +13,7 @@ dependencies = [
     "httpx>=0.28",              # async HTTP client for calling model endpoints
     "alembic>=1.18.5",
     "pyjwt[crypto]>=2.13.0",
+    "opencc>=1.4.1",
 ]
 
 [dependency-groups]

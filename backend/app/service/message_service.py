@@ -17,10 +17,15 @@ from app.db.models.message import Message
 from app.errors import ConversationNotFoundError, DuplicateMessageError
 from app.pagination import decode_cursor, encode_cursor
 from app.providers.base import ChatMessage, LLMProvider
-from app.repository import conversation_repo, message_repo
+from app.providers.errors import ProviderError
+from app.repository import conversation_repo, message_repo, profile_repo
+from app.service import prompt
 from app.service.chat import build_metadata
 
 TITLE_MAX_LEN = 30
+# How many prior messages are replayed to the stateless model each turn (design D10).
+# Bounded so the prompt (and prefill latency on the M4) stays predictable.
+HISTORY_LIMIT = 6
 
 
 @dataclass
@@ -28,6 +33,7 @@ class PreparedTurn:
     user_message_id: uuid.UUID
     assistant_message_id: uuid.UUID
     content: str
+    llm_messages: list[ChatMessage]
 
 
 async def prepare_turn(
@@ -42,6 +48,13 @@ async def prepare_turn(
     conversation = await conversation_repo.get_owned(session, conversation_id, user_id)
     if conversation is None:
         raise ConversationNotFoundError()
+
+    # Read the prompt inputs BEFORE inserting this turn's user message, so the history is
+    # strictly the prior turns and the current question is appended exactly once.
+    profile = await profile_repo.get(session, user_id)
+    history = await message_repo.recent_by_conversation(
+        session, conversation_id=conversation_id, limit=HISTORY_LIMIT
+    )
 
     # Idempotency: insert-and-catch. A retried client_message_id hits the unique constraint;
     # we roll back and report the already-created ids (design doc §6.2).
@@ -86,6 +99,7 @@ async def prepare_turn(
         user_message_id=user_message.id,
         assistant_message_id=assistant_placeholder.id,
         content=content,
+        llm_messages=prompt.build_messages(profile, history, content),
     )
 
 
@@ -109,11 +123,10 @@ async def stream_turn(
     start = time.monotonic()
     first_token_at: float | None = None
     status = "completed"
+    error_code = "INTERNAL_ERROR"
 
     try:
-        async for chunk in provider.stream_chat(
-            [ChatMessage(role="user", content=prepared.content)], model=model
-        ):
+        async for chunk in provider.stream_chat(prepared.llm_messages, model=model):
             if await is_disconnected():
                 status = "cancelled"
                 break
@@ -122,6 +135,11 @@ async def stream_turn(
             tokens += 1
             partial += chunk
             yield "token", {"content": chunk}
+    except ProviderError as exc:
+        # Expected backend failures carry their own SSE code, so the client can tell
+        # "the model is down" from "we broke" (API_SPEC §3).
+        status = "failed"
+        error_code = exc.code
     except Exception:
         status = "failed"
 
@@ -153,7 +171,14 @@ async def stream_turn(
 
     if status == "failed":
         # Never leak internals (API_SPEC §12.6); the user message is already safe.
-        yield "error", {"code": "INTERNAL_ERROR", "message": "The model failed to respond."}
+        messages_by_code = {
+            "LLM_UNAVAILABLE": "模型暫時無法使用，請稍後再試。",
+            "LLM_TIMEOUT": "模型回應逾時，請重試。",
+        }
+        yield "error", {
+            "code": error_code,
+            "message": messages_by_code.get(error_code, "The model failed to respond."),
+        }
         return
 
     if status == "completed":

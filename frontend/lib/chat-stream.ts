@@ -14,6 +14,14 @@ export interface ChatMetadata {
   tokens_per_second: number;
 }
 
+/** The server recognised this client_message_id as one it has already accepted (409). */
+export class DuplicateMessageError extends Error {
+  constructor() {
+    super("This message was already submitted.");
+    this.name = "DuplicateMessageError";
+  }
+}
+
 export type ChatEvent =
   | { event: "start"; data: { user_message_id: string; assistant_message_id: string } }
   | { event: "token"; data: { content: string } }
@@ -53,8 +61,9 @@ export async function* streamMessage(
   });
 
   if (response.status === 409) {
-    // Duplicate submission — the turn already exists; caller should reload history.
-    throw new Error("DUPLICATE");
+    // The backend already has this client_message_id — the turn exists; reload history
+    // rather than generating it again.
+    throw new DuplicateMessageError();
   }
   if (!response.ok || !response.body) {
     throw new Error(`Stream request failed: ${response.status}`);

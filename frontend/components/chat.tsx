@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useConversations } from "@/hooks/use-conversations";
 import { useMessages } from "@/hooks/use-messages";
-import { type ChatMetadata, streamMessage } from "@/lib/chat-stream";
+import { type ChatMetadata, DuplicateMessageError, streamMessage } from "@/lib/chat-stream";
 import type { MessageDTO } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/client";
 
@@ -16,7 +16,20 @@ interface UIMessage {
   role: "user" | "assistant";
   content: string;
   metadata?: ChatMetadata;
-  error?: string;
+}
+
+/** A turn the user can submit again. Carries the original client_message_id so the retry
+ *  is the same turn to the backend, not a second one. */
+interface PendingRetry {
+  content: string;
+  clientMessageId: string;
+}
+
+/** Outcome shown after a turn fails. `retry` is set only when resending is the right
+ *  move — a dropped connection, where the server may never have seen the turn. */
+interface Failure {
+  message: string;
+  retry: PendingRetry | null;
 }
 
 function uuid(): string {
@@ -32,6 +45,9 @@ export function Chat() {
   const [live, setLive] = useState<UIMessage[]>([]);
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  // Kept outside `live` so it survives the overlay being cleared when the turn ends.
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const retry = failure?.retry ?? null;
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +80,7 @@ export function Chat() {
   const select = (id: string | null) => {
     setActiveId(id);
     setLive([]);
+    setFailure(null);
   };
 
   const newConversation = async () => {
@@ -71,10 +88,15 @@ export function Chat() {
     select(conv.id);
   };
 
-  const send = async () => {
-    const content = input.trim();
+  // `resend` replays a failed turn. The client_message_id identifies the user's intent,
+  // not the HTTP attempt, so a retry reuses it: the backend then recognises the turn it
+  // already stored (409) instead of creating a duplicate.
+  const send = async (resend?: PendingRetry) => {
+    const content = resend?.content ?? input.trim();
     if (!content || isStreaming || !activeId) return;
-    setInput("");
+    const clientMessageId = resend?.clientMessageId ?? uuid();
+    if (!resend) setInput("");
+    setFailure(null);
     setIsStreaming(true);
 
     const base: UIMessage[] = [
@@ -93,18 +115,31 @@ export function Chat() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      for await (const ev of streamMessage(activeId, content, uuid(), controller.signal)) {
+      for await (const ev of streamMessage(
+        activeId,
+        content,
+        clientMessageId,
+        controller.signal,
+      )) {
         if (ev.event === "token") {
           patchLast((m) => ({ ...m, content: m.content + ev.data.content }));
         } else if (ev.event === "metadata") {
           patchLast((m) => ({ ...m, metadata: ev.data }));
         } else if (ev.event === "error") {
-          patchLast((m) => ({ ...m, error: ev.data.message }));
+          // The turn reached the backend and was finalised as failed, so resending this
+          // id would only collide — the user asks again instead.
+          setFailure({ message: ev.data.message, retry: null });
         }
       }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        patchLast((m) => ({ ...m, error: "連線中斷，請重試。" }));
+      if (err instanceof DuplicateMessageError) {
+        setFailure({ message: "這則訊息先前已送出，已為你載入既有的回答。", retry: null });
+      } else if (!(err instanceof DOMException && err.name === "AbortError")) {
+        // The server may never have seen this turn — resending the same id is safe.
+        setFailure({
+          message: "連線中斷。",
+          retry: { content, clientMessageId },
+        });
       }
     } finally {
       setIsStreaming(false);
@@ -194,9 +229,8 @@ export function Chat() {
                   {message.role === "assistant" &&
                     isStreaming &&
                     i === messages.length - 1 &&
-                    !message.error && <span className="animate-pulse">▋</span>}
+                    !failure && <span className="animate-pulse">▋</span>}
                 </p>
-                {message.error && <p className="mt-1 text-sm text-red-500">{message.error}</p>}
                 {message.metadata && (
                   <p className="mt-1 text-[11px] text-black/40 dark:text-white/40">
                     {message.metadata.tokens_per_second} tok/s · 首字{" "}
@@ -208,6 +242,21 @@ export function Chat() {
           ))}
         </div>
 
+        {failure && (
+          <div className="mx-4 mb-2 flex items-center gap-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+            <span className="flex-1">{failure.message}</span>
+            {retry && (
+              <button
+                type="button"
+                onClick={() => send(retry)}
+                className="shrink-0 rounded-full bg-red-600 px-3 py-1 text-xs font-medium text-white"
+              >
+                重試
+              </button>
+            )}
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -215,6 +264,9 @@ export function Chat() {
           }}
           className="border-t border-black/10 p-4 dark:border-white/10"
         >
+          <p className="pb-2 text-center text-[11px] text-black/40 dark:text-white/40">
+            FinMentor 提供的是理財觀念教學，非投資建議。
+          </p>
           <div className="flex gap-2">
             <input
               value={input}

@@ -9,8 +9,9 @@ from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.session import async_session
 from app.errors import ConversationNotFoundError, DuplicateMessageError
+from app.providers.errors import LLMTimeoutError
 from app.providers.mock import MockProvider
-from app.repository import conversation_repo, user_repo
+from app.repository import conversation_repo, profile_repo, user_repo
 from app.service import message_service
 
 
@@ -81,6 +82,34 @@ async def test_prepare_turn_duplicate_raises_with_ids():
             )
         )
     assert count == 1
+
+
+async def test_prepare_turn_builds_llm_messages_with_profile_and_history():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        await profile_repo.upsert(
+            s,
+            user_id=uid,
+            experience_level="beginner",
+            learning_goal="investment_basics",
+            preferred_style="real_life_examples",
+        )
+        await s.commit()
+    async with async_session() as s:
+        await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="第一題",
+            client_message_id=uuid.uuid4(),
+        )
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="第二題",
+            client_message_id=uuid.uuid4(),
+        )
+    roles = [m.role for m in prepared.llm_messages]
+    assert roles[0] == "system"
+    assert "beginner" in prepared.llm_messages[0].content  # personalization
+    assert prepared.llm_messages[-1].content == "第二題"  # current question
+    assert any(m.content == "第一題" for m in prepared.llm_messages)  # history included
 
 
 class _FailingProvider:
@@ -162,3 +191,30 @@ async def test_stream_turn_failure_marks_failed_and_keeps_user_message():
         user = await s.get(Message, prepared.user_message_id)
     assert assistant.status == "failed"
     assert user.status == "completed"  # user message intact
+
+
+class _TimingOutProvider:
+    name = "openai_compatible"
+
+    async def stream_chat(self, messages, *, model=None):
+        yield "部分"
+        raise LLMTimeoutError("slow")
+
+
+async def test_stream_turn_maps_provider_timeout_to_llm_timeout_code():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s, conversation_id=conv_id, user_id=uid, content="q", client_message_id=uuid.uuid4()
+        )
+    async with async_session() as s:
+        events = await _collect(
+            message_service.stream_turn(s, _TimingOutProvider(), prepared, is_disconnected=_never)
+        )
+    name, data = events[-1]
+    assert name == "error"
+    assert data["code"] == "LLM_TIMEOUT"
+    async with async_session() as s:
+        msg = await s.get(Message, prepared.assistant_message_id)
+    assert msg.status == "failed"
+    assert msg.content == "部分"  # partial preserved
