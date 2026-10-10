@@ -1,5 +1,25 @@
 # FinMentor Database Schema
 
+> **Status: baseline specification, frozen 2026-07-22.** Written before any code existed
+> and not updated since. It is kept as the original design record, not as a description of
+> the current system. Where this file disagrees with
+> `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` (the MVP design doc), **the
+> design doc wins** — see `CLAUDE.md`. Per-epic convergence lives in
+> `docs/superpowers/specs/`, and individual decisions in `docs/adr/`.
+>
+> **The schema is only true in `backend/alembic/versions/` and `backend/app/db/models/`.**
+> Everything below is the original design, and the knowledge-base tables in particular have
+> changed shape since.
+>
+> | Section | Superseded by |
+> |---|---|
+> | §11 documents | design §5.3 adds `source_type`; `mime_type` and `page_count` become nullable. Epic 5 spec §4.1 adds `UNIQUE(file_hash)` |
+> | §12 document_pages | design §5.2 removes `page_image_path` |
+> | §13 document_chunks | design §5.1 and **ADR-0013**: `page_id` and `chunk_index` are **removed**, `page_start` / `page_end` added, `bbox` removed, `embedding` fixed at `VECTOR(1024)`, `chunk_type` restricted to `text` and `table` |
+> | §7 topics | design §5.4 |
+> | §14 document_processing_jobs | deferred along with the ingestion endpoints (ADR-0006) |
+> | §9 quizzes, §10 quiz_attempts | not built yet (Epic 6) |
+
 Version: v1.0  
 Database: PostgreSQL + pgvector  
 Audience: Claude Code / Codex / AI Coding Agents

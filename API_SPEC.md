@@ -1,5 +1,22 @@
 # FinMentor API Specification
 
+> **Status: baseline specification, frozen 2026-07-22.** Written before any code existed
+> and not updated since. It is kept as the original design record, not as a description of
+> the current system. Where this file disagrees with
+> `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` (the MVP design doc), **the
+> design doc wins** — see `CLAUDE.md`. Per-epic convergence lives in
+> `docs/superpowers/specs/`, and individual decisions in `docs/adr/`.
+>
+> Still current and actively referenced: §3 error format and code taxonomy, §4 pagination,
+> §7 SSE event names, §11 health endpoints, §12 security requirements.
+>
+> | Section | Superseded by |
+> |---|---|
+> | §6 Conversation APIs | design §6.3 — the model is chosen server-side; clients may not send `model_provider` / `model_name` |
+> | §7 Message and Chat Streaming | design §6.1 adds `GET .../messages` returning `retrieval_sources`; §6.2 defines the duplicate-`client_message_id` 409. The `citation` payload carries `page_start`/`page_end`, not `page_number` (Epic 5 spec §4.4) |
+> | §10 Document Management APIs | ADR-0006 — specified and deliberately **not implemented**; ingestion is a CLI script |
+> | §8 Quiz APIs, §9 Learning Progress APIs | not built yet (Epics 6–7) |
+
 Version: v1.0  
 Audience: Claude Code / Codex / AI Coding Agents  
 Base path: `/api`
