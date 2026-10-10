@@ -46,7 +46,9 @@ no parameter.
 
 **Extract tables structurally.** For each page, `find_tables()` locates tables,
 `extract_tables()` reads their cells, and each table is serialised as Markdown into its own
-chunk with `chunk_type='table'`. The remaining area of the page yields plain text. A table
+chunk with `chunk_type='table'`. Recovery was **verified** on the two worst measured pages:
+both come back correctly aligned, the dimension label sits beside its own description again,
+and a ticker's management fee is attached to the right ticker. The remaining area of the page yields plain text. A table
 is never merged with surrounding prose: its meaning is self-contained and neighbouring
 bullets only dilute it.
 
@@ -98,8 +100,15 @@ so re-chunking never requires re-parsing the PDFs.
   cheap fix, but such fragments are short, so `CHUNK_MIN_CHARS` removes most of them. Some
   low-quality chunks will survive; the evaluation set is where that gets quantified.
 - `find_tables()` over-detects: aligned slide layouts can look like tables, so 33% is an
-  upper bound on the affected corpus. Over-detection is the safe direction — a non-table
-  treated as a table is serialised faithfully anyway.
+  upper bound on the affected corpus. **Amended 2026-10-10 after verifying `extract_tables()`
+  on the real files:** over-detection is *not* harmless. A prose slide was detected as a
+  4x5 table with the whole paragraph in one cell and three empty rows — no information is
+  lost, but serialising that as Markdown yields an absurd single-cell table. Ingestion
+  therefore guards against degenerate detections (one or fewer non-empty cells) and routes
+  them down the plain-text path. The same check also covers the `33%` figure being an upper
+  bound: a misdetected page simply becomes text.
+- Cell text retains the source's line-wrap whitespace ("流 動性佳"), so cells are normalised
+  with `" ".join(cell.split())` before serialisation.
 - The corpus is ~230 text chunks plus table chunks, which reinforces ADR-0012's decision not
   to build a vector index.
 - **Two design-doc decisions were reversed by measuring the corpus rather than by argument.**
