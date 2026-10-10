@@ -1,10 +1,11 @@
 # Epic 5 設計文件 — 知識庫灌入與 RAG 檢索
 
-日期：2026-10-09
+日期：2026-10-09（2026-10-10 依語料實測修訂 §2/§3/§4.3/§6/§14）
 狀態：待核可
 前置文件：`docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md`（MVP 總設計，優先）、
 `docs/adr/0006-ingestion-cli-not-api.md`、`docs/adr/0007-embedding-bge-m3.md`、
-`docs/adr/0012-retrieval-dense-only.md`、`DATABASE_SCHEMA.md` §11–13、`API_SPEC.md` §7（citation 事件）
+`docs/adr/0012-retrieval-dense-only.md`、`docs/adr/0013-chunking-merge-pages-extract-tables.md`、
+`DATABASE_SCHEMA.md` §11–13、`API_SPEC.md` §7（citation 事件）
 
 本文件記錄 Epic 5 的設計收斂。凡與基線規格衝突，以 MVP 總設計與本文件為準。
 
@@ -16,7 +17,7 @@
 （實測：把 0050 說成「元大證券的股票」、把華為放進台灣科技指數）。這對一個教學產品是致命的——
 學生沒有能力分辨哪一句是對的。
 
-Epic 5 讓回答**建立在課程教材上，並且標出出處**。使用者看到「本回答參考：ETF 基礎 第 12 頁」，
+Epic 5 讓回答**建立在課程教材上，並且標出出處**。使用者看到「本回答參考：債券的基本概念 第 10–12 頁」，
 就能自己翻回去確認。這同時解決三件事：事實正確性、可查核性，以及「這個產品憑什麼是課程助教而非
 通用聊天機器人」。
 
@@ -33,8 +34,9 @@ Epic 5 讓回答**建立在課程教材上，並且標出出處**。使用者看
   含 `OpenAICompatibleEmbeddingProvider`、`MockEmbeddingProvider`、factory。
 - **Schema**：新增 `documents`、`document_pages`、`document_chunks` 三張表（migration `0003`），
   並在 migration 內啟用 `vector` 擴充。
-- **解析**：pdfplumber 抽純文字 + 頁碼（設計 §7.2）；Markdown 抽 `section_title` + 內文。
-- **切塊**：頁內切塊，**絕不跨頁**（設計 §7.2）。純函式。
+- **解析**：pdfplumber 抽純文字 + 頁碼（設計 §7.2）；**表格以 `extract_tables()` 結構化抽取**
+  並序列化為 Markdown（E5-10，推翻設計 §5.1）；Markdown 來源抽 `section_title` + 內文。
+- **切塊**：**合併相鄰頁**至約 500 字，記 `page_start`/`page_end`（E5-11，放寬設計 §7.2）。純函式。
 - **灌入 CLI**：`backend/scripts/ingest.py`，支援 `--file` / `--dir` / `--reindex`（ADR-0006）。
 - **檢索**：`RetrievalService`，純向量 + 相似度門檻，top-3（D10、ADR-0012）。
 - **Prompt 注入**：`build_messages()` 多收 `chunks`，以【參考教材】區塊附在系統提示詞後。
@@ -48,7 +50,7 @@ Epic 5 讓回答**建立在課程教材上，並且標出出處**。使用者看
 - **Hybrid retrieval**（向量 + 關鍵字）——兩條路線與否決理由見 ADR-0012 與本文 §13。
 - **LLM 重排序**——會多一次完整模型往返，而首字延遲已是本專案最大痛點。否決理由見 ADR-0012。
 - **HNSW / IVFFlat 向量索引**——語料規模不需要（設計 §7.4）。
-- `chunk_type` 的 `table` / `figure_caption`（設計 §5.1 明訂 MVP 只產 `text`）。
+- `chunk_type` 的 `figure_caption` / `figure_description`（`table` 已移入 IN，見 E5-10）。
 - **OCR**——掃描影像 PDF 直接標 `failed` 並說明原因。
 - **文件管理 HTTP 端點**——維持 ADR-0006 的「設計過、延後」。
 - **評估集**——下一個 epic。本 epic 的相似度門檻因此是**未校準的估計值**（見本文 §9）。
@@ -64,12 +66,15 @@ Epic 5 讓回答**建立在課程教材上，並且標出出處**。使用者看
 | E5-1 | 純向量檢索 + 相似度門檻，**不做 hybrid** | 中文缺分詞器是 hybrid 的真正障礙，且無評估集無法證明收益 | ADR-0012、檢索服務 |
 | E5-2 | 不建向量索引，全表掃描 | 語料僅數千 chunk，掃描為毫秒級；HNSW 是近似檢索，會引入召回率問題 | 檢索 SQL |
 | E5-3 | 相似度低於門檻 → **不注入 chunk**，退回通識回答且不標引用 | 標出錯誤的引用比沒有引用更傷可信度 | 檢索服務、prompt |
-| E5-4 | `page_number` **冗餘存在 `document_chunks`** | 引用是熱路徑，不該為取頁碼而 join；`page_id` 的 FK 保留做完整性與重新切塊 | Schema |
+| E5-4 | `page_start`/`page_end` **冗餘存在 `document_chunks`**，並**移除 `page_id`** | 引用是熱路徑，不該為取頁碼而 join；chunk 可跨頁後，單一 `page_id` FK 會指向數頁中的一頁，是誤導 | Schema |
 | E5-5 | `documents.file_hash` 設 **UNIQUE** | 讓灌入的幂等性成為資料庫保證，而非僅靠應用層邏輯 | Schema |
 | E5-6 | 查詢時 embedding 失敗 → **降級為無 RAG**，不中斷該輪 | 兌現 ADR-0007 的故障域隔離主張 | 檢索服務 |
 | E5-7 | 灌入時 embedding 失敗 → **大聲失敗** | 半個索引會靜默降低召回率，比沒有索引更糟 | 灌入服務 |
 | E5-8 | `citation` 事件發在**任何 token 之前** | 檢索已完成，無需等待；且讓 32–52 秒的等待期間畫面上就有依據可看 | SSE 生命週期 |
 | E5-9 | 灌入腳本放 `backend/scripts/`，非 repo 根目錄 | 它 import service 層，需要 backend 的 uv 環境；放在套件內免除 `sys.path` 操作 | 偏離 CLAUDE.md 的目錄草圖，刻意記錄 |
+| E5-10 | **表格結構化抽取**，產出 `chunk_type='table'` | 實測 33% 的頁、35% 的語料含表格；`extract_text()` 會攤平成**斷言錯誤相鄰關係**的文字——是污染而非降級。**推翻設計 §5.1** | 解析、Schema、ADR-0013 |
+| E5-11 | **允許合併相鄰頁**至約 500 字，引用標頁碼範圍 | 實測每頁中位數僅 146 字，單頁作為檢索單位語意稀薄。**放寬設計 §7.2 的文字規則但滿足其理由**——「第 10–12 頁」仍是正確標註 | 切塊、Schema、ADR-0013 |
+| E5-12 | 丟棄 < 40 字的 chunk | 浮動文字框打亂閱讀順序的碎片普遍很短，長度門檻可低成本掃掉大部分 | 切塊 |
 
 ---
 
@@ -101,13 +106,16 @@ schema 的真實來源就只有一處，測試庫與 Supabase 皆成立。
 
 ### 4.3 `document_chunks`
 
-照 `DATABASE_SCHEMA.md` §13，套用設計 §5.1 的修正，加上 E5-4：
+照 `DATABASE_SCHEMA.md` §13，套用設計 §5.1 的修正，加上 E5-4、E5-10、E5-11：
 
-- `page_id` 改為 **nullable**（Markdown 無頁的概念）
+- **移除 `page_id` 與 `chunk_index`**——chunk 可跨頁後兩者皆失去意義（E5-4）。
+  `document_pages` 仍存在（存 `raw_text` 供重新切塊），但由 `document_id` + 頁碼關聯，
+  不再有 chunk → page 的 FK。刪除由 `documents` 的 CASCADE 涵蓋。
+- **新增** `page_start INTEGER NULL` / `page_end INTEGER NULL`（冗餘，引用熱路徑用）
+- `sequence_index` 保留（文件內序號），`section_title` 保留（Markdown 的引用依據）
 - **刪除** `bbox`
 - `embedding` 定為 **`VECTOR(1024)`**（BGE-M3）
-- `chunk_type` CHECK 保留 `text` / `table` / `figure_caption`，MVP **僅產出 `text`**
-- **新增** `page_number INTEGER NULL`（冗餘，引用熱路徑用）
+- `chunk_type` CHECK 為 `text` / `table`；`figure_caption` / `figure_description` 不實作
 
 索引：`(document_id)`。**不建向量索引**（E5-2）。
 
@@ -126,7 +134,9 @@ schema 的真實來源就只有一處，測試庫與 Supabase 皆成立。
   "document_id": "uuid",
   "document_title": "ETF 基礎",
   "source_type": "pdf",
-  "page_number": 12,
+  "chunk_type": "table",
+  "page_start": 10,
+  "page_end": 12,
   "section_title": null,
   "preview": "ETF 是一種在證券交易所買賣的基金……",
   "similarity": 0.73
@@ -134,7 +144,7 @@ schema 的真實來源就只有一處，測試庫與 Supabase 皆成立。
 ```
 
 `similarity` 存下來是為了下一個 epic 校準門檻時有歷史資料可看。
-引用呈現依 `source_type` 分流：`pdf` 顯示頁碼，`markdown` 顯示 `section_title`（設計 §7.3）。
+引用呈現依 `source_type` 分流：`pdf` 顯示頁碼（或頁碼範圍），`markdown` 顯示 `section_title`（設計 §7.3）。
 
 ---
 
@@ -176,20 +186,35 @@ backend/scripts/ingest.py --file knowledge/etf-basics.pdf
        2. 比對 provider.dimension 與設定維度，不符即中止（碰 DB 之前）
        3. find_by_file_hash → 已存在且非 reindex → 跳過（幂等）
        4. INSERT documents (source_type, processing_status='processing')
-       5. 解析：pdfplumber → [(1, "…"), (2, "…"), …]
-               Markdown → [(section_title, "…"), …]
+       5. 解析（依 source_type 分流）
+            PDF：逐頁 →
+              a. page.find_tables() → extract_tables() 序列化為 Markdown 表格
+              b. 表格 bbox 以外的區域 → extract_text() 取純文字
+            Markdown：→ [(section_title, "…"), …]
        6. INSERT document_pages (page_number, raw_text)
-       7. 逐頁 chunk_page_text(raw_text)  ← 「絕不跨頁」在此成立
+       7. 切塊
+            純文字：合併相鄰頁至 CHUNK_TARGET_CHARS，記 page_start / page_end
+            表格：一表一 chunk，chunk_type='table'，不與純文字合併
+            丟棄 < CHUNK_MIN_CHARS 的碎片
        8. embedding_provider.embed_documents(批次)
-       9. INSERT document_chunks (embedding, page_number, page_id, section_title)
+       9. INSERT document_chunks (embedding, page_start, page_end, chunk_type, section_title)
       10. UPDATE documents SET processing_status='completed', indexed_at,
                 embedding_model/version/dimension, parser_name/version
 ```
 
-**切塊參數**：`CHUNK_MAX_CHARS=400`、`CHUNK_OVERLAP_CHARS=80`。
-中文約 1 字 0.7 token，400 字約 280 token，top-3 約 840 token——加上系統提示詞與 6 則歷史，
-落在設計 §11.5 所稱「真實 prompt 約 4000 token」的量級。重疊 80 字避免概念正好被切在邊界
-而兩側皆檢索不到。
+**切塊參數**：`CHUNK_TARGET_CHARS=500`、`CHUNK_MIN_CHARS=40`。
+
+實測語料每頁中位數僅 146 字（本文 §14），所以**切塊的動作是「合併」而非「切分」**：把相鄰頁
+累加到約 500 字為止，記下 `page_start` / `page_end`。697 個非空頁預估產出約 230 個純文字 chunk。
+中文約 1 字 0.7 token，500 字約 350 token，top-3 約 1050 token——加上系統提示詞與 6 則歷史，
+落在設計 §11.5 所稱「真實 prompt 約 4000 token」的量級。
+
+**沒有 overlap 參數。** 初稿的 `CHUNK_OVERLAP_CHARS=80` 是為了避免概念正好被切在邊界，
+但這個語料的 p90 僅 334 字，切分動作幾乎不發生，重疊永不觸發。
+移除它比留一個永不生效的參數誠實。
+
+**表格不與純文字合併**：一張表自成一個 chunk。表格的語意是自我完備的，
+混入前後頁的條列只會稀釋它。
 
 **ADR-0006 的要求**：CLI 與（延後的）HTTP 端點共用同一個 `DocumentIngestionService`，
 因此該 service 不得知道自己是被 CLI 呼叫的——不印進度、不讀 `argv`、不呼叫 `sys.exit`。
@@ -201,7 +226,7 @@ backend/scripts/ingest.py --file knowledge/etf-basics.pdf
 ## 7. 檢索與 prompt 注入（線上）
 
 ```sql
-SELECT c.id, c.content, c.page_number, c.section_title,
+SELECT c.id, c.content, c.chunk_type, c.page_start, c.page_end, c.section_title,
        d.id AS document_id, d.title, d.source_type,
        1 - (c.embedding <=> :query_vec) AS similarity
 FROM document_chunks c
@@ -253,7 +278,8 @@ prepare_turn
 
 - `ChatEvent` 聯集新增 `{ event: "citation"; data: Citation }`；Zod schema 同步。
 - `MessageDTO.retrieval_sources` 解析後渲染，使重新整理後引用不消失（設計 §6.1）。
-- 助理訊息下方列出出處：`pdf` 顯示「《標題》第 N 頁」，`markdown` 顯示「《標題》§ 章節」。
+- 助理訊息下方列出出處：`pdf` 顯示「《標題》第 N 頁」，跨頁時顯示「《標題》第 N–M 頁」；
+  `markdown` 顯示「《標題》§ 章節」。
 - **針對性重構**：`chat.tsx` 現為 300 行、承擔四項職責，而本 epic 還要再加 citation 狀態。
   拆出 `MessageList` 與 `ConversationSidebar`，`chat.tsx` 僅留串流協調。
   不觸碰 hooks 或其他元件。
@@ -287,7 +313,8 @@ Epic 4 曾因漏了這一行而讓測試默默打到真模型，跑了 133 秒�
 
 | 測試 | 為何關鍵 |
 |---|---|
-| `chunk_page_text`：不超長、有重疊、**絕不跨頁**、空字串→無 chunk、短文→單一 chunk | 純函式，測試極便宜；而「不跨頁」是引用正確性的根基 |
+| 切塊：合併至目標長度、**正確記錄 `page_start`/`page_end`**、丟棄 < 40 字碎片、空輸入→無 chunk | 純函式，測試極便宜；而頁碼範圍是引用正確性的根基 |
+| 表格序列化：一表一 chunk、`chunk_type='table'`、不與純文字合併 | E5-10 影響 35% 的語料，是本 epic 最大的正確性風險 |
 | 相似度低於門檻 → 回空清單 | E5-3 的決定，無測試即僅是口頭承諾 |
 | embedding 失敗 → 降級為無 RAG，**該輪仍完成** | **證明** ADR-0007 的主張，而非只是寫了一份 ADR |
 | `build_messages` 無 chunks 時輸出與 Epic 4 **逐字相同** | 把「零回歸」從聲稱變為驗證 |
@@ -321,8 +348,8 @@ EMBEDDING_BATCH_SIZE=64
 RETRIEVAL_TOP_K=3
 RETRIEVAL_SIMILARITY_THRESHOLD=0.5
 
-CHUNK_MAX_CHARS=400
-CHUNK_OVERLAP_CHARS=80
+CHUNK_TARGET_CHARS=500
+CHUNK_MIN_CHARS=40
 ```
 
 新增依賴：`pdfplumber`（MIT；PyMuPDF 為 AGPL，會要求本專案同樣以 AGPL 釋出，而本 repo 將公開
@@ -343,8 +370,10 @@ CHUNK_OVERLAP_CHARS=80
 6. 提一個教材未涵蓋的問題：**無引用**，回答照常產出（門檻生效）。
 7. 關閉 embedding 服務後提問：仍得到回答、無引用、後端有 log（故障隔離）。
 8. 全測試綠燈，且**測試全程無網路、無 GPU**。
-9. pdfplumber 對真實中文 PDF 的抽取品質實測結果記錄於 PR 描述——
-   設計 §7.2 留的待驗證項，若品質不足則重新評估 PyMuPDF 並明示授權影響。
+9. pdfplumber 抽取品質**已於 2026-10-10 實測完成**（本文 §14）——結論是 pdfplumber 夠用，
+   **不需要 PyMuPDF，因此設計 §7.2 預留的 AGPL 權衡不會發生**。
+10. 抽查三個含表格的 chunk（`note5.1` 第 2 頁、`note11`、`note7`），確認表格被序列化為
+    可讀的 Markdown，而非斷言錯誤相鄰關係的攤平文字。
 
 ---
 
@@ -374,3 +403,49 @@ CHUNK_OVERLAP_CHARS=80
 
 **首字延遲 32–52 秒**（Epic 4 遺留）：本 epic 不解決，但 E5-8 讓引用在等待期間即可見，
 使等待變成有內容的等待。
+
+---
+
+## 14. 語料實測結果（2026-10-10）
+
+以丟棄式腳本對 `knowledge/` 的 11 份課程 PDF 實測 pdfplumber，用來驗證設計 §7.2 預留的
+「若中文抽取品質不足，再重新評估 PyMuPDF」。**結論：pdfplumber 夠用，AGPL 權衡不發生。**
+但實測同時推翻了本文初稿的兩項決定（E5-10、E5-11），記錄於此作為那兩項的證據基礎。
+
+### 規模
+
+| 指標 | 值 |
+|---|---|
+| 檔案 / 總頁數 | 11 / 775 |
+| 抽出總字數 | 124,839 |
+| 近乎空白頁（< 20 字） | 78（10.1%） |
+| 非空頁 | 697 |
+| 每頁字數（非空）中位數 / 平均 / p90 / 最大 | **146** / 178 / 334 / 823 |
+
+### 三項發現
+
+1. **不是掃描影像，中文完整。** 純文字投影片抽得乾淨可用，無亂碼。
+2. **每頁字數遠低於初稿假設。** 初稿的 `CHUNK_MAX_CHARS=400` 在 p90 僅 334 字的語料上
+   幾乎永不觸發——初稿是按「PDF 教材是文件」估的，但這些教材是**投影片**。
+   真正的問題是反向的：單頁太小，不足以當檢索單位。→ E5-11。
+3. **表格會被攤平成斷言錯誤相鄰關係的文字。** `extract_text()` 按視覺行序輸出，
+   欄位交錯。實測 `note5.1` 第 2 頁，維度名稱出現在它自己的說明之後，
+   且「投資等級公司債 ETF」被切成兩半分屬不同行。這不是「失去表格結構」，
+   是產出會被 LLM 當事實讀的錯誤內容。→ E5-10。
+
+含表格的比例：
+
+| 範圍 | 值 |
+|---|---|
+| 含表格的非空頁 | 230 / 697（**33%**） |
+| 含表格頁的文字量 | 42,956 / 124,338 字（**35% 的語料**） |
+| 最嚴重的檔案 | `note5.1` 82%、`note11` 75%、`note7` 71%、`note6.1` 43% |
+
+**一個保留**：`find_tables()` 會把對齊的投影片版面誤判為表格，所以 33% 是**上界**。
+即使打對折仍是材料級的量，故 E5-10 成立。
+
+### 次要發現（接受，不處理）
+
+浮動文字框會打亂閱讀順序。`note6` 第 10 頁的直立文字框「常用的股票評價模型:」
+與條列交錯成無法閱讀的片段。這類沒有便宜的修法，但**它們普遍很短**（該頁 31 字），
+因此 `CHUNK_MIN_CHARS=40`（E5-12）可低成本掃掉大部分。

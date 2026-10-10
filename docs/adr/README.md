@@ -22,6 +22,7 @@ consequences is an assertion, not a record.
 | [0010](0010-ownership-in-service-layer.md) | Ownership enforced in service layer, not RLS | Accepted |
 | [0011](0011-decoupled-identity-no-fk-to-auth-users.md) | Decoupled identity — no FK from `public.users` to `auth.users` | Accepted |
 | [0012](0012-retrieval-dense-only.md) | Retrieval: dense vectors only, with a similarity threshold | Accepted |
+| [0013](0013-chunking-merge-pages-extract-tables.md) | Chunking: merge adjacent pages, extract tables structurally | Accepted |
 
 See `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` for the design these
 decisions serve.
