@@ -51,6 +51,39 @@ async def create(
     return document
 
 
+async def update_source(
+    session: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    title: str,
+    source_type: str,
+    file_name: str,
+    storage_path: str,
+    mime_type: str | None,
+) -> None:
+    """Refresh a document's identity on reindex, and mark it back to `processing`.
+
+    The same bytes under a new filename are found by file_hash, so without this the row
+    keeps the old name — and `title` is what a citation shows the user. Resetting the
+    status matters too: left at `completed`, a run interrupted before mark_completed leaves
+    a row claiming success with zero chunks, which nothing can detect.
+    """
+    await session.execute(
+        update(Document)
+        .where(Document.id == document_id)
+        .values(
+            title=title,
+            source_type=source_type,
+            file_name=file_name,
+            storage_path=storage_path,
+            mime_type=mime_type,
+            processing_status="processing",
+            processing_error=None,
+            updated_at=func.now(),
+        )
+    )
+
+
 async def clear_derived(session: AsyncSession, *, document_id: uuid.UUID) -> None:
     """Drop everything derived from the source file, for --reindex."""
     await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))

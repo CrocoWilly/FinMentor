@@ -177,3 +177,45 @@ async def test_unsupported_extension_is_rejected(tmp_path: Path):
     async with await _session() as s:
         with pytest.raises(ValueError, match="Unsupported"):
             await _service(s).ingest_file(path)
+
+
+async def test_dimension_guard_compares_against_the_column_width_not_the_setting(
+    tmp_path: Path,
+):
+    # Both providers take `dimension` straight from settings.embedding_dimension, so
+    # comparing the two was `x != x` and the guard could never fire. The authoritative
+    # width is EMBEDDING_DIM in the DDL, which is what a mismatch must be measured against.
+    async with await _session() as s:
+        provider = MockEmbeddingProvider(dimension=768)
+        service = DocumentIngestionService(s, provider, settings=_settings(embedding_dimension=768))
+        with pytest.raises(ValueError, match="dimension"):
+            await service.ingest_file(_markdown(tmp_path))
+        assert await s.scalar(select(func.count()).select_from(Document)) == 0
+
+
+async def test_a_failing_reindex_does_not_destroy_the_existing_index(tmp_path: Path):
+    # clear_derived + commit ran before the replacement existed, so Ollama going down
+    # mid-reindex left the document with zero chunks and no way back without a re-run.
+    path = _markdown(tmp_path)
+    async with await _session() as s:
+        first = await _service(s).ingest_file(path)
+        assert first.chunks > 0
+        result = await _service(s, _BrokenProvider()).ingest_file(path, reindex=True)
+        assert result.status == "failed"
+        kept = await s.scalar(select(func.count()).select_from(DocumentChunk))
+        assert kept == first.chunks, "the previously working index was destroyed"
+
+
+async def test_a_reindex_from_a_renamed_file_updates_the_document_identity(tmp_path: Path):
+    # title is what to_source emits as document_title, which the UI renders. Keeping the
+    # old one cites the user to a filename that no longer exists.
+    body = "# 複利\n" + "複利是利息再滾利息的效果。" * 10 + "\n"
+    async with await _session() as s:
+        await _service(s).ingest_file(_markdown(tmp_path, "note-old.md", body))
+        renamed = _markdown(tmp_path, "note-new.md", body)
+        result = await _service(s).ingest_file(renamed, reindex=True)
+        assert result.status == "completed"
+        doc = await s.scalar(select(Document))
+        assert doc.file_name == "note-new.md"
+        assert doc.title == "note-new"
+        assert doc.storage_path.endswith("note-new.md")
