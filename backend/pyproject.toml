@@ -33,6 +33,10 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Ruff ignores `exclude` for paths named explicitly on the command line, so without this
+# a pre-commit hook (or anyone running `ruff format alembic/versions/0003_*.py`) would
+# reformat the very files the exclude exists to protect.
+force-exclude = true
 
 [tool.ruff.format]
 # The per-file-ignores below spare migrations from E501 for a reason: their long
