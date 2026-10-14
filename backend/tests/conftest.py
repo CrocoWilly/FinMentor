@@ -48,7 +48,9 @@ from app.main import app  # noqa: E402
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 # Tables holding per-test rows; topics is seeded reference data and is left in place.
-_MUTABLE_TABLES = "users, learning_profiles, conversations, messages"
+_MUTABLE_TABLES = (
+    "users, learning_profiles, conversations, messages, documents, document_pages, document_chunks"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
