@@ -2,6 +2,7 @@
 // fetch + ReadableStream (not EventSource) so we can POST, send the Authorization header,
 // and a client_message_id body (ADR-0001). Frame parsing is unchanged from Epic 1.
 import { createClient } from "@/lib/supabase/client";
+import type { Citation } from "@/lib/schemas";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
@@ -24,6 +25,7 @@ export class DuplicateMessageError extends Error {
 
 export type ChatEvent =
   | { event: "start"; data: { user_message_id: string; assistant_message_id: string } }
+  | { event: "citation"; data: Citation }
   | { event: "token"; data: { content: string } }
   | { event: "metadata"; data: ChatMetadata }
   | { event: "done"; data: { assistant_message_id: string; status: string } }

@@ -46,6 +46,22 @@ export interface Conversation {
   updated_at: string;
 }
 
+/** One retrieved passage, as emitted by the SSE `citation` event and stored on the
+ *  message. A chunk may span pages, so page_start and page_end can differ. Markdown
+ *  sources have no page numbers and carry a section_title instead. */
+export interface Citation {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  source_type: "pdf" | "markdown";
+  chunk_type: "text" | "table";
+  page_start: number | null;
+  page_end: number | null;
+  section_title: string | null;
+  preview: string;
+  similarity: number;
+}
+
 export interface MessageDTO {
   id: string;
   role: "user" | "assistant" | "system";
@@ -54,5 +70,6 @@ export interface MessageDTO {
   tokens_per_second: number | null;
   time_to_first_token_ms: number | null;
   model_provider: string | null;
+  retrieval_sources: Citation[] | null;
   created_at: string;
 }
