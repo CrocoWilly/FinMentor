@@ -8,7 +8,7 @@ stream_turn (Task 6) streams tokens and finalizes exactly once.
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from app.providers.errors import ProviderError
 from app.repository import conversation_repo, message_repo, profile_repo
 from app.service import prompt
 from app.service.chat import build_metadata
+from app.service.retrieval_service import RetrievalService, to_source
 
 TITLE_MAX_LEN = 30
 # How many prior messages are replayed to the stateless model each turn (design D10).
@@ -34,6 +35,9 @@ class PreparedTurn:
     assistant_message_id: uuid.UUID
     content: str
     llm_messages: list[ChatMessage]
+    # Citation payloads, emitted as SSE events and persisted on the assistant message so
+    # a reloaded page rebuilds the same references (design doc 6.1).
+    sources: list[dict] = field(default_factory=list)
 
 
 async def prepare_turn(
@@ -43,6 +47,7 @@ async def prepare_turn(
     user_id: uuid.UUID,
     content: str,
     client_message_id: uuid.UUID,
+    retrieval_service: RetrievalService | None = None,
 ) -> PreparedTurn:
     # Ownership: a non-owner (or missing) conversation is indistinguishable — 404.
     conversation = await conversation_repo.get_owned(session, conversation_id, user_id)
@@ -55,6 +60,10 @@ async def prepare_turn(
     history = await message_repo.recent_by_conversation(
         session, conversation_id=conversation_id, limit=HISTORY_LIMIT
     )
+    # Before the user message is inserted, like the history above: this turn's question
+    # must not appear in its own context. Retrieval never raises — an embedding outage
+    # returns no chunks and the turn answers without citations (ADR-0007).
+    chunks = await retrieval_service.retrieve(content) if retrieval_service else []
 
     # Idempotency: insert-and-catch. A retried client_message_id hits the unique constraint;
     # we roll back and report the already-created ids (design doc §6.2).
@@ -99,7 +108,8 @@ async def prepare_turn(
         user_message_id=user_message.id,
         assistant_message_id=assistant_placeholder.id,
         content=content,
-        llm_messages=prompt.build_messages(profile, history, content),
+        llm_messages=prompt.build_messages(profile, history, content, chunks=chunks),
+        sources=[to_source(c) for c in chunks],
     )
 
 
@@ -113,10 +123,18 @@ async def stream_turn(
 ) -> AsyncIterator[tuple[str, dict]]:
     """Stream tokens and finalize the assistant message exactly once. Three outcomes —
     completed / cancelled / failed — converge on a single finalize call (design doc §5)."""
-    yield "start", {
-        "user_message_id": str(prepared.user_message_id),
-        "assistant_message_id": str(prepared.assistant_message_id),
-    }
+    yield (
+        "start",
+        {
+            "user_message_id": str(prepared.user_message_id),
+            "assistant_message_id": str(prepared.assistant_message_id),
+        },
+    )
+
+    # Before any token: retrieval already finished, so there is nothing to wait for, and
+    # it gives the user something to read during a 32-52s first-token wait (E5-8).
+    for source in prepared.sources:
+        yield "citation", source
 
     partial = ""
     tokens = 0
@@ -166,6 +184,9 @@ async def stream_turn(
         total_ms=metadata["total_latency_ms"],
         tokens=tokens,
         tps=metadata["tokens_per_second"],
+        # NULL rather than [] when there are no citations, so "none" has one
+        # representation in the database instead of two.
+        retrieval_sources=prepared.sources or None,
     )
     await session.commit()
 
@@ -175,10 +196,13 @@ async def stream_turn(
             "LLM_UNAVAILABLE": "模型暫時無法使用，請稍後再試。",
             "LLM_TIMEOUT": "模型回應逾時，請重試。",
         }
-        yield "error", {
-            "code": error_code,
-            "message": messages_by_code.get(error_code, "The model failed to respond."),
-        }
+        yield (
+            "error",
+            {
+                "code": error_code,
+                "message": messages_by_code.get(error_code, "The model failed to respond."),
+            },
+        )
         return
 
     if status == "completed":

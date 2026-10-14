@@ -60,6 +60,7 @@ async def finalize_assistant(
     total_ms: int,
     tokens: int,
     tps: float,
+    retrieval_sources: list[dict] | None = None,
 ) -> None:
     await session.execute(
         update(Message)
@@ -73,6 +74,7 @@ async def finalize_assistant(
             total_latency_ms=total_ms,
             tokens_generated=tokens,
             tokens_per_second=Decimal(str(tps)),
+            retrieval_sources=retrieval_sources,
             updated_at=func.now(),
         )
     )

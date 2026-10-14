@@ -19,7 +19,7 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     status: str
-    retrieval_sources: dict | None
+    retrieval_sources: list[dict] | None
     model_provider: str | None
     model_name: str | None
     time_to_first_token_ms: int | None

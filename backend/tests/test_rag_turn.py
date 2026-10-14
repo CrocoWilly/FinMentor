@@ -1,0 +1,220 @@
+"""Retrieval inside the chat turn: citations before tokens, persisted, and reloadable."""
+
+import uuid
+
+from app.config import Settings
+from app.db.models.document import Document
+from app.db.models.document_chunk import EMBEDDING_DIM, DocumentChunk
+from app.db.models.message import Message
+from app.db.session import async_session
+from app.providers.embedding_base import EmbeddingProvider
+from app.providers.embedding_mock import MockEmbeddingProvider
+from app.providers.mock import MockProvider
+from app.repository import conversation_repo, user_repo
+from app.service import message_service
+from app.service.retrieval_service import RetrievalService
+from tests.factories import auth_header
+
+CHUNK_TEXT = "存續期間衡量債券價格對利率變動的敏感度。"
+
+
+def _unit(index: int) -> list[float]:
+    vector = [0.0] * EMBEDDING_DIM
+    vector[index] = 1.0
+    return vector
+
+
+class _FixedProvider(EmbeddingProvider):
+    """Returns a vector the test chose, so the threshold is exercised on exact numbers."""
+
+    name = "fixed"
+    model = "fixed"
+    dimension = EMBEDDING_DIM
+
+    def __init__(self, vector: list[float]) -> None:
+        self._vector = vector
+
+    async def embed_documents(self, texts):
+        return [self._vector for _ in texts]
+
+    async def embed_query(self, text):
+        return self._vector
+
+
+async def _user_and_conversation() -> tuple[uuid.UUID, uuid.UUID]:
+    uid = uuid.uuid4()
+    async with async_session() as s:
+        await user_repo.upsert(s, id=uid, email=f"{uid}@example.com")
+        conv = await conversation_repo.create(
+            s, user_id=uid, title="新對話", title_source="fallback"
+        )
+        await s.commit()
+        return uid, conv.id
+
+
+async def _seed_chunk(*, vector: list[float]) -> uuid.UUID:
+    async with async_session() as s:
+        document = Document(
+            title="債券的基本概念",
+            source_type="pdf",
+            file_name="note5.pdf",
+            storage_path="knowledge/note5.pdf",
+            file_hash=uuid.uuid4().hex,
+            processing_status="completed",
+        )
+        s.add(document)
+        await s.flush()
+        s.add(
+            DocumentChunk(
+                document_id=document.id,
+                sequence_index=0,
+                chunk_type="text",
+                page_start=10,
+                page_end=12,
+                content=CHUNK_TEXT,
+                embedding=vector,
+                embedding_model="fixed",
+            )
+        )
+        await s.commit()
+        return document.id
+
+
+def _retrieval(session, provider) -> RetrievalService:
+    return RetrievalService(
+        session,
+        provider,
+        settings=Settings(retrieval_top_k=3, retrieval_similarity_threshold=0.5),
+    )
+
+
+async def _drain(session, prepared) -> list[tuple[str, dict]]:
+    async def never_disconnected() -> bool:
+        return False
+
+    return [
+        event
+        async for event in message_service.stream_turn(
+            session,
+            MockProvider(response="好的。"),
+            prepared,
+            is_disconnected=never_disconnected,
+        )
+    ]
+
+
+async def _prepare(session, uid, conv_id, content, provider):
+    return await message_service.prepare_turn(
+        session,
+        conversation_id=conv_id,
+        user_id=uid,
+        content=content,
+        client_message_id=uuid.uuid4(),
+        retrieval_service=_retrieval(session, provider),
+    )
+
+
+async def test_citation_events_arrive_before_any_token():
+    # E5-8: retrieval has already finished, and with first-token latency at 32-52s this
+    # gives the wait something to show.
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _FixedProvider(_unit(0)))
+        names = [name for name, _ in await _drain(s, prepared)]
+    assert names[0] == "start"
+    assert names[1] == "citation"
+    assert names.index("citation") < names.index("token")
+
+
+async def test_citation_payload_carries_the_page_range():
+    document_id = await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _FixedProvider(_unit(0)))
+        events = await _drain(s, prepared)
+    [citation] = [data for name, data in events if name == "citation"]
+    assert citation["document_id"] == str(document_id)
+    assert citation["document_title"] == "債券的基本概念"
+    assert (citation["page_start"], citation["page_end"]) == (10, 12)
+    assert citation["preview"].startswith("存續期間")
+    assert citation["source_type"] == "pdf"
+
+
+async def test_retrieved_passages_reach_the_prompt():
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _FixedProvider(_unit(0)))
+    assert "存續期間衡量債券價格" in prepared.llm_messages[0].content
+
+
+async def test_sources_are_persisted_on_the_assistant_message():
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _FixedProvider(_unit(0)))
+        await _drain(s, prepared)
+    async with async_session() as s:
+        assistant = await s.get(Message, prepared.assistant_message_id)
+        assert isinstance(assistant.retrieval_sources, list)
+        assert assistant.retrieval_sources[0]["page_start"] == 10
+
+
+async def test_below_threshold_means_no_citation_and_a_normal_answer():
+    await _seed_chunk(vector=_unit(5))  # orthogonal to the query vector
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "什麼是期貨?", _FixedProvider(_unit(0)))
+        assert prepared.sources == []
+        assert "參考教材" not in prepared.llm_messages[0].content
+        names = [name for name, _ in await _drain(s, prepared)]
+    assert "citation" not in names
+    assert "token" in names
+    assert names[-1] == "done"
+    async with async_session() as s:
+        assistant = await s.get(Message, prepared.assistant_message_id)
+        assert assistant.retrieval_sources is None
+
+
+async def test_no_retrieval_service_behaves_exactly_as_before():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s,
+            conversation_id=conv_id,
+            user_id=uid,
+            content="什麼是複利?",
+            client_message_id=uuid.uuid4(),
+        )
+        assert prepared.sources == []
+        names = [name for name, _ in await _drain(s, prepared)]
+    assert "citation" not in names
+
+
+async def test_get_messages_returns_retrieval_sources_over_http(client):
+    # Review Focus 4: MessageResponse.retrieval_sources was annotated dict | None, so a
+    # stored list made this endpoint 500 for every message that had citations.
+    question = "存續期間是什麼?"
+    # The mock embedding provider is deterministic, so seeding the chunk with its vector
+    # for this exact question drives the real route to a similarity of 1.0.
+    await _seed_chunk(vector=await MockEmbeddingProvider().embed_query(question))
+
+    uid = uuid.uuid4()
+    headers = auth_header(user_id=uid)
+    created = await client.post("/api/conversations", json={"title": None}, headers=headers)
+    conv_id = created.json()["id"]
+
+    sent = await client.post(
+        f"/api/conversations/{conv_id}/messages",
+        headers=headers,
+        json={"content": question, "client_message_id": str(uuid.uuid4())},
+    )
+    assert sent.status_code == 200
+    assert "event: citation" in sent.text
+
+    response = await client.get(f"/api/conversations/{conv_id}/messages", headers=headers)
+    assert response.status_code == 200
+    assistant = [m for m in response.json()["items"] if m["role"] == "assistant"][0]
+    assert assistant["retrieval_sources"][0]["document_title"] == "債券的基本概念"
+    assert assistant["retrieval_sources"][0]["page_end"] == 12

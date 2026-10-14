@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import CurrentUser, SessionDep
 from app.schemas.message import MessageList, MessageResponse, SendMessageRequest
 from app.service import message_service
+from app.service.retrieval_service import RetrievalService
 from app.sse import format_sse
 
 router = APIRouter(prefix="/api/conversations/{conversation_id}/messages", tags=["messages"])
@@ -25,6 +26,13 @@ async def send_message(
     current_user: CurrentUser,
     session: SessionDep,
 ) -> StreamingResponse:
+    # Wiring only — constructing a service is not business logic. The service layer still
+    # owns every decision about what to retrieve and whether to use it.
+    retrieval_service = RetrievalService(
+        session,
+        request.app.state.embedding_provider,
+        settings=request.app.state.settings,
+    )
     # Raises ConversationNotFoundError (404) or DuplicateMessageError (409) before streaming.
     prepared = await message_service.prepare_turn(
         session,
@@ -32,6 +40,7 @@ async def send_message(
         user_id=current_user.id,
         content=body.content,
         client_message_id=body.client_message_id,
+        retrieval_service=retrieval_service,
     )
     provider = request.app.state.llm_provider
 
