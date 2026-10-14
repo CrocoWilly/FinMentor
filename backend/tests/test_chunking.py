@@ -3,7 +3,7 @@ citation points at the right pages, which is the product's core claim."""
 
 from app.service.chunking import (
     SourceUnit,
-    flatten_cells,
+    is_degenerate,
     merge_units_into_chunks,
     serialise_table,
 )
@@ -139,6 +139,8 @@ def test_empty_table_is_degenerate():
     assert serialise_table([[None, None]]) is None
 
 
-def test_flatten_cells_recovers_the_text_of_a_degenerate_table():
-    rows = [[None] * 2, ["資產配置的核心", "不把雞蛋放在同一個籃子"]]
-    assert flatten_cells(rows) == "資產配置的核心 不把雞蛋放在同一個籃子"
+def test_is_degenerate_is_the_shared_predicate():
+    # The PDF parser uses this to decide what NOT to exclude from the prose text, so the
+    # rule must live in one place rather than being duplicated there.
+    assert is_degenerate([[None] * 5, ["整段文字", None, None, None, None]]) is True
+    assert is_degenerate([["a", "b"], ["c", "d"]]) is False

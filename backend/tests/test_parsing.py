@@ -1,15 +1,19 @@
 """Parsing: file bytes in, text plus citation handles out. No DB, no embedding.
 
-`parse_pdf` has no synthetic-PDF test on purpose. Hand-building a PDF whose text layer and
-table geometry resemble an exported slide deck would test the fixture more than the parser,
-and the behaviour that matters — extraction quality on these specific files — was measured
-directly and recorded in spec §14. It is exercised against the real corpus in Task 13.
+The PDF fixture is a hand-built 874-byte file with one ruled 2x2 table and one prose line,
+written without reportlab so the suite gains no dependency. It exists because the table/prose
+separation is where a citation's correctness is decided, and nothing else can pin it.
 """
 
 from pathlib import Path
 
 from app.service.parsing.markdown import parse_markdown
-from app.service.parsing.pdf import PDF_PARSER_NAME, pdf_parser_version
+from app.service.parsing.pdf import (
+    PDF_PARSER_NAME,
+    _clamp_bbox,
+    parse_pdf,
+    pdf_parser_version,
+)
 
 
 def test_pdf_parser_is_identified_for_the_document_record():
@@ -56,3 +60,45 @@ def test_markdown_empty_file_gives_no_sections(tmp_path: Path):
     path = tmp_path / "empty.md"
     path.write_text("", encoding="utf-8")
     assert parse_markdown(path) == []
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "table_and_prose.pdf"
+
+
+def test_pdf_extracts_a_ruled_table_as_a_grid():
+    [page] = parse_pdf(FIXTURE)
+    assert page.page_number == 1
+    assert page.tables == [[["HEADA", "HEADB"], ["CELLA", "CELLB"]]]
+
+
+def test_pdf_prose_excludes_the_table_area():
+    # The table is persisted separately as a Markdown chunk. Leaving its cells in the prose
+    # text too would store the same content twice, the second copy in extract_text()'s
+    # reading order — which is the mis-adjacency ADR-0013 exists to remove.
+    [page] = parse_pdf(FIXTURE)
+    assert "PROSE ONLY LINE" in page.text
+    assert "CELLA" not in page.text
+    assert "HEADA" not in page.text
+
+
+def test_clamp_bbox_keeps_a_table_inside_the_page():
+    # pdfplumber's find_tables can report a bbox a fraction outside the MediaBox, and
+    # outside_bbox then raises ValueError. Measured on the real corpus: a table at
+    # y1=540.66 on a 540-high page aborted the whole ingest.
+    assert _clamp_bbox((60.96, 28.75, 894.04, 540.66), (0, 0, 960, 540)) == (
+        60.96,
+        28.75,
+        894.04,
+        540,
+    )
+
+
+def test_clamp_bbox_leaves_an_inside_table_alone():
+    box = (10.0, 20.0, 100.0, 200.0)
+    assert _clamp_bbox(box, (0, 0, 612, 792)) == box
+
+
+def test_clamp_bbox_rejects_a_box_with_no_overlap():
+    # Fully outside the page: nothing to exclude, and a zero/inverted box would make
+    # outside_bbox raise too.
+    assert _clamp_bbox((700, 800, 900, 900), (0, 0, 612, 792)) is None

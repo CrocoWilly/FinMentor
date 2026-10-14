@@ -17,12 +17,12 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.db.models.document_chunk import EMBEDDING_DIM
 from app.providers.embedding_base import EmbeddingProvider
 from app.repository import document_repo
 from app.service.chunking import (
     Chunk,
     SourceUnit,
-    flatten_cells,
     merge_units_into_chunks,
     serialise_table,
 )
@@ -58,13 +58,15 @@ class DocumentIngestionService:
         if suffix not in (".pdf", ".md", ".markdown"):
             raise ValueError(f"Unsupported file type: {path.suffix!r}")
 
-        # Checked before any DB work: otherwise the failure lands on the first INSERT,
-        # after parsing and after the document row exists.
-        if self._embedder.dimension != self._settings.embedding_dimension:
+        # Measured against EMBEDDING_DIM, the width the DDL actually fixed. Comparing the
+        # provider's dimension to the setting it was built from is `x != x` and never
+        # fires, which would let the run spend a full embedding pass before Postgres
+        # rejects the first INSERT.
+        if self._embedder.dimension != EMBEDDING_DIM:
             raise ValueError(
                 f"Embedding dimension mismatch: provider gives "
-                f"{self._embedder.dimension}, schema expects "
-                f"{self._settings.embedding_dimension}."
+                f"{self._embedder.dimension}, the document_chunks column is "
+                f"VECTOR({EMBEDDING_DIM})."
             )
 
         file_bytes = path.read_bytes()
@@ -83,9 +85,20 @@ class DocumentIngestionService:
             )
 
         source_type = "pdf" if suffix == ".pdf" else "markdown"
+        mime_type = "application/pdf" if source_type == "pdf" else "text/markdown"
         if existing is not None:
             document_id = existing.id
-            await document_repo.clear_derived(self._session, document_id=document_id)
+            # Identity refresh and version bump only. Nothing is destroyed yet — the old
+            # index has to survive a failed reindex.
+            await document_repo.update_source(
+                self._session,
+                document_id=document_id,
+                title=path.stem,
+                source_type=source_type,
+                file_name=path.name,
+                storage_path=str(path),
+                mime_type=mime_type,
+            )
             await document_repo.bump_version(self._session, document_id=document_id)
         else:
             document = await document_repo.create(
@@ -95,7 +108,7 @@ class DocumentIngestionService:
                 file_name=path.name,
                 storage_path=str(path),
                 file_hash=file_hash,
-                mime_type="application/pdf" if source_type == "pdf" else "text/markdown",
+                mime_type=mime_type,
             )
             document_id = document.id
         await self._session.commit()
@@ -118,6 +131,10 @@ class DocumentIngestionService:
 
             embeddings = await self._embed_in_batches([c.content for c in chunks])
 
+            # Only now, with the replacement in hand and inside the transaction that
+            # commits it: a failure above rolls this back and the old index stands.
+            if existing is not None:
+                await document_repo.clear_derived(self._session, document_id=document_id)
             if pages:
                 await document_repo.insert_pages(
                     self._session, document_id=document_id, pages=pages
@@ -173,15 +190,9 @@ class DocumentIngestionService:
         pages: list[tuple[int, str, str]] = []
         tables: list[Chunk] = []
         for page in parse_pdf(path):
-            text = page.text
             for grid in page.tables:
                 markdown = serialise_table(grid)
-                if markdown is None:
-                    # find_tables() misread a prose slide. Recover the text instead of
-                    # emitting a one-cell table (spec section 14.2).
-                    recovered = flatten_cells(grid)
-                    if recovered and recovered not in text:
-                        text = f"{text}\n{recovered}".strip()
+                if markdown is None:  # pragma: no cover - parse_pdf already dropped these
                     continue
                 tables.append(
                     Chunk(
@@ -192,9 +203,10 @@ class DocumentIngestionService:
                         section_title=None,
                     )
                 )
-            pages.append((page.page_number, text, "completed" if text else "failed"))
-            if text:
-                units.append(SourceUnit(text=text, page_number=page.page_number))
+            # A page with no text layer processed fine; it simply has nothing to extract.
+            pages.append((page.page_number, page.text, "completed"))
+            if page.text:
+                units.append(SourceUnit(text=page.text, page_number=page.page_number))
         return units, pages, tables
 
     async def _embed_in_batches(self, texts: list[str]) -> list[list[float]]:

@@ -57,8 +57,10 @@ def merge_units_into_chunks(
     823 characters, well inside the embedding model's context.
 
     A trailing group under `min_chars` is folded into the previous chunk rather than
-    discarded, because the last pages of a deck are short but real. It is only dropped
-    when there is no previous chunk to fold into.
+    discarded, because the last pages of a deck are short but real. It is dropped when
+    there is no previous chunk to fold into, or when folding would cross a section
+    boundary — for Markdown that would attach text to the wrong section title, which is
+    the same error as citing the wrong page.
     """
     groups: list[list[SourceUnit]] = []
     current: list[SourceUnit] = []
@@ -74,10 +76,7 @@ def merge_units_into_chunks(
             current, length = [], 0
         current.append(unit)
         length += len(text)
-        # Accumulate *to* the target, not below it: flush once the target is reached, so a
-        # chunk may overshoot slightly. Capping it instead (testing the prospective length
-        # before appending) fragments the corpus — at the measured 178 chars/page it would
-        # stop at two pages, giving ~349 chunks instead of the ~230 the spec predicts.
+        # Flush at the target, not below it (ADR-0013); a chunk may overshoot slightly.
         if length >= target_chars:
             groups.append(current)
             current, length = [], 0
@@ -114,16 +113,24 @@ def _cell(value: str | None) -> str:
     return " ".join((value or "").split())
 
 
+def is_degenerate(rows: list[list[str | None]]) -> bool:
+    """Whether a table detection is really a prose slide that find_tables() boxed.
+
+    At most one non-empty cell is the signature. Shared with the PDF parser, which must not
+    exclude a degenerate area from the prose text — that text is the page's actual content.
+    """
+    grid = [[_cell(c) for c in row] for row in rows]
+    return sum(1 for row in grid for cell in row if cell) < _MIN_NON_EMPTY_CELLS
+
+
 def serialise_table(rows: list[list[str | None]]) -> str | None:
     """Render a detected table as Markdown, or None if the detection is degenerate.
 
-    Degenerate means at most one non-empty cell — the signature of find_tables() reading a
-    prose slide as a table. Serialising that would produce an absurd single-cell table, so
-    the caller falls back to treating the text as prose.
+    Serialising a degenerate detection would produce an absurd single-cell table.
     """
-    grid = [[_cell(c) for c in row] for row in rows]
-    if sum(1 for row in grid for cell in row if cell) < _MIN_NON_EMPTY_CELLS:
+    if is_degenerate(rows):
         return None
+    grid = [[_cell(c) for c in row] for row in rows]
 
     width = max(len(row) for row in grid)
     padded = [row + [""] * (width - len(row)) for row in grid]
@@ -134,8 +141,3 @@ def serialise_table(rows: list[list[str | None]]) -> str | None:
     ]
     lines.extend("| " + " | ".join(row) + " |" for row in body)
     return "\n".join(lines)
-
-
-def flatten_cells(rows: list[list[str | None]]) -> str:
-    """Recover a degenerate detection's text as prose, so nothing is lost."""
-    return " ".join(cell for row in rows for cell in (_cell(c) for c in row) if cell)
