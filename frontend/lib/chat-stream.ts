@@ -2,18 +2,14 @@
 // fetch + ReadableStream (not EventSource) so we can POST, send the Authorization header,
 // and a client_message_id body (ADR-0001). Frame parsing is unchanged from Epic 1.
 import { createClient } from "@/lib/supabase/client";
-import type { Citation } from "@/lib/schemas";
+import type { ChatMetadata, Citation } from "@/lib/schemas";
+
+// Re-exported so existing importers keep working now that the declaration lives in schemas.
+// A bare `export type { X } from` would not bring X into this module's own scope, and the
+// ChatEvent union below needs it.
+export type { ChatMetadata };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
-
-export interface ChatMetadata {
-  provider: string;
-  model: string | null;
-  time_to_first_token_ms: number;
-  total_latency_ms: number;
-  tokens_generated: number;
-  tokens_per_second: number;
-}
 
 /** The server recognised this client_message_id as one it has already accepted (409). */
 export class DuplicateMessageError extends Error {

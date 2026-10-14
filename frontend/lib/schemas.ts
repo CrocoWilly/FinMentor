@@ -46,6 +46,16 @@ export interface Conversation {
   updated_at: string;
 }
 
+/** Generation metrics, mirroring the SSE metadata event and the columns on `messages`. */
+export interface ChatMetadata {
+  provider: string;
+  model: string | null;
+  time_to_first_token_ms: number;
+  total_latency_ms: number;
+  tokens_generated: number;
+  tokens_per_second: number;
+}
+
 /** One retrieved passage, as emitted by the SSE `citation` event and stored on the
  *  message. A chunk may span pages, so page_start and page_end can differ. Markdown
  *  sources have no page numbers and carry a section_title instead. */
