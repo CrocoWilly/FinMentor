@@ -1,7 +1,8 @@
 """Builds the message list sent to the model: system prompt (persona + safety guardrails,
-design §10) + the student's profile (personalization) + recent history (multi-turn) + the
-current question. Pure — the DB loading lives in prepare_turn. The model is stateless, so
-this whole list is re-sent every turn."""
+design §10) + the student's profile (personalization) + retrieved course material (RAG,
+Epic 5) + recent history (multi-turn) + the current question. Pure — the DB loading and the
+retrieval live in prepare_turn. The model is stateless, so this whole list is re-sent every
+turn."""
 
 from app.providers.base import ChatMessage
 
@@ -17,14 +18,26 @@ SYSTEM_PROMPT = (
     "【風格】依學生的程度調整深淺；beginner 用更白話、少術語。"
 )
 
+REFERENCE_HEADER = "【參考教材】"
 
-def build_messages(profile, history, current_content: str) -> list[ChatMessage]:
+
+def build_messages(profile, history, current_content: str, chunks=None) -> list[ChatMessage]:
     system = SYSTEM_PROMPT
     if profile is not None:
         system += (
             f"\n【這位學生】經驗={profile.experience_level}、"
             f"目標={profile.learning_goal}、偏好={profile.preferred_style}。"
             "請據此調整深淺與舉例。"
+        )
+    if chunks:
+        # Appended to the system prompt rather than the user's message: the model should
+        # treat this as background, and the question should stay the last message. History
+        # is loaded from the DB as clean `content`, so this block never pollutes later turns.
+        passages = "\n".join(f"[{i}] {c.content}" for i, c in enumerate(chunks, 1))
+        system += (
+            f"\n{REFERENCE_HEADER}以下段落取自課程教材，回答時優先依據它們；"
+            "若教材內容不足以回答，依你的通識回答即可，不要編造教材內容。\n"
+            f"{passages}"
         )
     messages = [ChatMessage(role="system", content=system)]
     for m in history:

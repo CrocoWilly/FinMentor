@@ -18,6 +18,26 @@ class _Msg:
     content: str
 
 
+def _chunk(content: str):
+    """A RetrievedChunk with only the field the prompt reads filled in."""
+    import uuid
+
+    from app.service.retrieval_service import RetrievedChunk
+
+    return RetrievedChunk(
+        chunk_id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        document_title="債券的基本概念",
+        source_type="pdf",
+        chunk_type="text",
+        page_start=10,
+        page_end=12,
+        section_title=None,
+        content=content,
+        similarity=0.8,
+    )
+
+
 def test_shape_system_history_current():
     history = [_Msg("user", "什麼是 ETF?"), _Msg("assistant", "ETF 是...")]
     msgs = build_messages(None, history, "那它跟股票差在哪?")
@@ -37,3 +57,57 @@ def test_no_profile_still_valid():
     msgs = build_messages(None, [], "什麼是複利?")
     assert msgs[0].role == "system"
     assert msgs[-1].content == "什麼是複利?"
+
+
+def test_chunks_are_appended_to_the_system_prompt():
+    from app.service.prompt import REFERENCE_HEADER
+
+    msgs = build_messages(
+        None, [], "債券的存續期間是什麼?", chunks=[_chunk("存續期間衡量利率敏感度。")]
+    )
+    assert REFERENCE_HEADER in msgs[0].content
+    assert "存續期間衡量利率敏感度。" in msgs[0].content
+    # The question stays the last message: models attend most strongly to it.
+    assert msgs[-1].role == "user"
+    assert msgs[-1].content == "債券的存續期間是什麼?"
+
+
+def test_chunks_do_not_leak_into_the_user_message():
+    msgs = build_messages(None, [], "問題", chunks=[_chunk("教材內容")])
+    assert "教材內容" not in msgs[-1].content
+
+
+def test_chunks_are_numbered_in_retrieval_order():
+    msgs = build_messages(
+        None, [], "問題", chunks=[_chunk("第一段"), _chunk("第二段"), _chunk("第三段")]
+    )
+    system = msgs[0].content
+    assert "[1] 第一段" in system
+    assert "[2] 第二段" in system
+    assert "[3] 第三段" in system
+    assert system.index("[1]") < system.index("[2]") < system.index("[3]")
+
+
+def test_output_is_byte_identical_without_chunks():
+    # The core zero-regression guarantee: the no-retrieval path is exactly Epic 4's
+    # prompt, so the already-verified behaviour cannot drift.
+    profile = _Profile("beginner", "investment_basics", "real_life_examples")
+    history = [_Msg("user", "什麼是 ETF?"), _Msg("assistant", "ETF 是...")]
+    without = build_messages(profile, history, "那債券呢?")
+    explicit_none = build_messages(profile, history, "那債券呢?", chunks=None)
+    empty_list = build_messages(profile, history, "那債券呢?", chunks=[])
+    assert without == explicit_none == empty_list
+    assert all("參考教材" not in m.content for m in without)
+
+
+def test_the_instruction_forbids_inventing_material():
+    # The model must not attribute a general-knowledge answer to the course material.
+    msgs = build_messages(None, [], "問題", chunks=[_chunk("教材內容")])
+    assert "不要編造教材內容" in msgs[0].content
+
+
+def test_profile_and_chunks_coexist():
+    profile = _Profile("beginner", "investment_basics", "real_life_examples")
+    msgs = build_messages(profile, [], "問題", chunks=[_chunk("教材內容")])
+    assert "beginner" in msgs[0].content
+    assert "教材內容" in msgs[0].content
