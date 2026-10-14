@@ -192,3 +192,28 @@ async def test_to_source_truncates_the_preview():
         [hit] = await _service(s, _FixedProvider(_unit(0))).retrieve("債券")
         long = replace(hit, content="字" * 500)
         assert len(to_source(long, preview_chars=120)["preview"]) == 120
+
+
+async def test_a_table_chunk_previews_as_its_header_not_raw_pipes():
+    # ADR-0013 requires the UI to render a table's content in a citation preview. A 120-char
+    # slice of Markdown cuts mid-row and shows "| 分類維度 | 說明 | 常見子..." — the header
+    # cells alone say what the table is about and fit on one line.
+    markdown = (
+        "| 分類維度 | 說明 | 常見子類別舉例 |\n"
+        "| --- | --- | --- |\n"
+        "| 債券發行主體 | 依據發行者 | 公債 ETF |"
+    )
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        [hit] = await _service(s, _FixedProvider(_unit(0))).retrieve("債券")
+        table_hit = replace(hit, chunk_type="table", content=markdown)
+        preview = to_source(table_hit)["preview"]
+        assert "|" not in preview
+        assert preview == "分類維度 · 說明 · 常見子類別舉例"
+
+
+async def test_a_text_chunk_preview_is_unchanged():
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        [hit] = await _service(s, _FixedProvider(_unit(0))).retrieve("債券")
+        assert to_source(hit)["preview"] == "chunk-0"

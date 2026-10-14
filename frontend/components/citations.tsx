@@ -13,6 +13,11 @@ export function Citations({ sources }: { sources: Citation[] }) {
         {sources.map((source) => (
           <li key={source.chunk_id} className="text-[11px] text-black/55 dark:text-white/55">
             <span className="font-medium">{citationLabel(source)}</span>
+            {source.chunk_type === "table" && (
+              // The preview is the table's header cells, so say it is a table — otherwise
+              // the middots read as an odd sentence.
+              <span className="ml-1 rounded bg-black/10 px-1 dark:bg-white/15">表格</span>
+            )}
             <span className="block truncate text-black/40 dark:text-white/40">
               {source.preview}
             </span>
