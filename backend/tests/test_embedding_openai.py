@@ -5,7 +5,10 @@ import json
 import httpx
 import pytest
 
-from app.providers.embedding_base import EmbeddingBatchMismatchError
+from app.providers.embedding_base import (
+    EmbeddingBatchMismatchError,
+    EmbeddingDimensionError,
+)
 from app.providers.embedding_openai import OpenAICompatibleEmbeddingProvider
 from app.providers.errors import EmbeddingUnavailableError
 
@@ -100,3 +103,22 @@ async def test_health_check_reflects_the_endpoint():
         raise httpx.ConnectError("refused")
 
     assert await _provider(down).health_check() is False
+
+
+async def test_wrong_width_vectors_raise_rather_than_reaching_postgres():
+    # Only the count was checked, so a base_url serving a different model than
+    # EMBEDDING_MODEL names went undetected until Postgres rejected the INSERT — after a
+    # full embedding run.
+    provider = _provider(
+        lambda req: httpx.Response(200, json=_payload([1.0, 0, 0])), dimension=1024
+    )
+    with pytest.raises(EmbeddingDimensionError):
+        await provider.embed_documents(["a"])
+
+
+async def test_embed_query_also_checks_the_width():
+    provider = _provider(
+        lambda req: httpx.Response(200, json=_payload([1.0, 0, 0])), dimension=1024
+    )
+    with pytest.raises(EmbeddingDimensionError):
+        await provider.embed_query("hi")

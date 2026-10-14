@@ -6,7 +6,11 @@ only, the same seam as the LLM provider (ADR-0005, ADR-0007).
 
 import httpx
 
-from .embedding_base import EmbeddingBatchMismatchError, EmbeddingProvider
+from .embedding_base import (
+    EmbeddingBatchMismatchError,
+    EmbeddingDimensionError,
+    EmbeddingProvider,
+)
 from .errors import EmbeddingUnavailableError
 
 
@@ -47,6 +51,12 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
         if len(vectors) != len(texts):
             raise EmbeddingBatchMismatchError(
                 f"Sent {len(texts)} texts, received {len(vectors)} vectors."
+            )
+        wrong = next((len(v) for v in vectors if len(v) != self._dimension), None)
+        if wrong is not None:
+            raise EmbeddingDimensionError(
+                f"Endpoint returned {wrong}-wide vectors, expected {self._dimension}. "
+                f"Is {self._model!r} the model actually served at this base_url?"
             )
         return vectors
 

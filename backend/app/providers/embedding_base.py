@@ -21,6 +21,17 @@ class EmbeddingBatchMismatchError(EmbeddingError):
     code = "EMBEDDING_BATCH_MISMATCH"
 
 
+class EmbeddingDimensionError(EmbeddingError):
+    """The endpoint returned vectors of the wrong width.
+
+    Checked because the count check alone cannot catch it: a base_url serving a different
+    model than EMBEDDING_MODEL names returns the right number of wrong-width vectors, which
+    otherwise surfaces as a raw Postgres rejection after a whole embedding run.
+    """
+
+    code = "EMBEDDING_DIMENSION_MISMATCH"
+
+
 class EmbeddingProvider(ABC):
     @property
     @abstractmethod
