@@ -60,10 +60,6 @@ async def prepare_turn(
     history = await message_repo.recent_by_conversation(
         session, conversation_id=conversation_id, limit=HISTORY_LIMIT
     )
-    # Before the user message is inserted, like the history above: this turn's question
-    # must not appear in its own context. Retrieval never raises — an embedding outage
-    # returns no chunks and the turn answers without citations (ADR-0007).
-    chunks = await retrieval_service.retrieve(content) if retrieval_service else []
 
     # Idempotency: insert-and-catch. A retried client_message_id hits the unique constraint;
     # we roll back and report the already-created ids (design doc §6.2).
@@ -91,6 +87,11 @@ async def prepare_turn(
     assistant_placeholder = await message_repo.create_assistant_placeholder(
         session, conversation_id=conversation_id
     )
+    # Read the ids out now, while the objects are live. The commit below expires them, and
+    # retrieval may roll back after it, which would turn a later `.id` into a lazy load —
+    # synchronous IO in an async context (MissingGreenlet).
+    user_message_id = user_message.id
+    assistant_message_id = assistant_placeholder.id
 
     # Auto-title the conversation from its first message (only if still on the default).
     if conversation.title_source == "fallback":
@@ -104,9 +105,16 @@ async def prepare_turn(
         await conversation_repo.bump_updated_at(session, conversation_id=conversation_id)
 
     await session.commit()
+
+    # Retrieval runs *after* the commit, for two reasons. The user message is already
+    # durable, so a retrieval failure costs citations rather than the turn — Epic 4's
+    # invariant that a failed turn preserves the user message. And a duplicate retry has
+    # already returned 409 above, so it never pays for an embedding round-trip.
+    chunks = await retrieval_service.retrieve(content) if retrieval_service else []
+
     return PreparedTurn(
-        user_message_id=user_message.id,
-        assistant_message_id=assistant_placeholder.id,
+        user_message_id=user_message_id,
+        assistant_message_id=assistant_message_id,
         content=content,
         llm_messages=prompt.build_messages(profile, history, content, chunks=chunks),
         sources=[to_source(c) for c in chunks],

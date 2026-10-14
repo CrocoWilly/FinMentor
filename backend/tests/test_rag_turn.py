@@ -2,11 +2,14 @@
 
 import uuid
 
+import pytest
+
 from app.config import Settings
 from app.db.models.document import Document
 from app.db.models.document_chunk import EMBEDDING_DIM, DocumentChunk
 from app.db.models.message import Message
 from app.db.session import async_session
+from app.errors import DuplicateMessageError
 from app.providers.embedding_base import EmbeddingProvider
 from app.providers.embedding_mock import MockEmbeddingProvider
 from app.providers.mock import MockProvider
@@ -218,3 +221,79 @@ async def test_get_messages_returns_retrieval_sources_over_http(client):
     assistant = [m for m in response.json()["items"] if m["role"] == "assistant"][0]
     assert assistant["retrieval_sources"][0]["document_title"] == "債券的基本概念"
     assert assistant["retrieval_sources"][0]["page_end"] == 12
+
+
+class _WrongWidthProvider(EmbeddingProvider):
+    """Reports 1024 but returns 768-wide vectors, so Postgres raises DataError inside the
+    retrieval query — a failure class that is not an EmbeddingError."""
+
+    name = "wrong-width"
+    model = "wrong-width"
+    dimension = EMBEDDING_DIM
+
+    async def embed_documents(self, texts):
+        return [[0.0] * 768 for _ in texts]
+
+    async def embed_query(self, text):
+        return [0.0] * 768
+
+
+async def test_a_non_embedding_failure_degrades_and_keeps_the_user_message():
+    # Epic 4's invariant: a failed turn preserves the user message. A DB-level error inside
+    # retrieval is not an EmbeddingError, so it used to escape, 500 the turn, and — because
+    # retrieval ran before the insert — leave nothing behind.
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _WrongWidthProvider())
+        assert prepared.sources == []
+        names = [name for name, _ in await _drain(s, prepared)]
+    assert "citation" not in names
+    assert "token" in names
+    assert names[-1] == "done"
+    async with async_session() as s:
+        user_msg = await s.get(Message, prepared.user_message_id)
+        assert user_msg is not None
+        assert user_msg.content == "存續期間是什麼?"
+
+
+async def test_a_duplicate_retry_does_not_pay_for_retrieval():
+    # The 409 path should short-circuit before the embedding round-trip, which can take up
+    # to EMBEDDING_TIMEOUT_S. A provider that raises if called proves it never runs.
+    calls: list[str] = []
+
+    class _Counting(EmbeddingProvider):
+        name = model = "counting"
+        dimension = EMBEDDING_DIM
+
+        async def embed_documents(self, texts):
+            calls.append("batch")
+            return [_unit(0) for _ in texts]
+
+        async def embed_query(self, text):
+            calls.append("query")
+            return _unit(0)
+
+    uid, conv_id = await _user_and_conversation()
+    cmid = uuid.uuid4()
+    async with async_session() as s:
+        await message_service.prepare_turn(
+            s,
+            conversation_id=conv_id,
+            user_id=uid,
+            content="第一次",
+            client_message_id=cmid,
+            retrieval_service=_retrieval(s, _Counting()),
+        )
+    before = len(calls)
+    async with async_session() as s:
+        with pytest.raises(DuplicateMessageError):
+            await message_service.prepare_turn(
+                s,
+                conversation_id=conv_id,
+                user_id=uid,
+                content="第一次",
+                client_message_id=cmid,
+                retrieval_service=_retrieval(s, _Counting()),
+            )
+    assert len(calls) == before, "the duplicate retry embedded the query anyway"

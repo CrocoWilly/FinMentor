@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.providers.embedding_base import EmbeddingProvider
-from app.providers.errors import EmbeddingError
 from app.repository import chunk_repo
 
 logger = logging.getLogger("finmentor")
@@ -36,6 +35,17 @@ class RetrievedChunk:
     similarity: float
 
 
+def _preview(chunk: RetrievedChunk, limit: int) -> str:
+    """A one-line preview. For a table, its header cells: a raw slice of the Markdown cuts
+    mid-row and reads as broken punctuation (ADR-0013 asks the UI to show table content)."""
+    if chunk.chunk_type == "table":
+        header = chunk.content.splitlines()[0]
+        cells = [c.strip() for c in header.strip().strip("|").split("|") if c.strip()]
+        if cells:
+            return " · ".join(cells)[:limit]
+    return chunk.content[:limit]
+
+
 def to_source(chunk: RetrievedChunk, *, preview_chars: int = PREVIEW_CHARS) -> dict:
     """The JSON shape used for both the SSE citation event and messages.retrieval_sources,
     so a reloaded page rebuilds exactly what the stream showed (design doc 6.1)."""
@@ -48,7 +58,7 @@ def to_source(chunk: RetrievedChunk, *, preview_chars: int = PREVIEW_CHARS) -> d
         "page_start": chunk.page_start,
         "page_end": chunk.page_end,
         "section_title": chunk.section_title,
-        "preview": chunk.content[:preview_chars],
+        "preview": _preview(chunk, preview_chars),
         # Stored so the evaluation-set epic has real data to calibrate the threshold on.
         "similarity": round(float(chunk.similarity), 4),
     }
@@ -77,11 +87,18 @@ class RetrievalService:
                 top_k=self._settings.retrieval_top_k,
                 threshold=self._settings.retrieval_similarity_threshold,
             )
-        except EmbeddingError:
-            # Degrade, do not fail: the user gets an answer without citations. Embedding
-            # and generation are configured separately precisely so one can outlive the
-            # other (ADR-0007).
-            logger.warning("Retrieval skipped: the embedding provider is unavailable.")
+        except Exception:
+            # Degrade, never fail: the user gets an answer without citations. Embedding and
+            # generation are configured separately precisely so one can outlive the other
+            # (ADR-0007). The catch is broad because the failure classes are not all
+            # EmbeddingError — a vector-width mismatch surfaces as a DB DataError, and a
+            # proxy returning an HTML error page surfaces as a JSONDecodeError. Any of
+            # them escaping here would fail the whole turn. CancelledError derives from
+            # BaseException, so a cancelled request still propagates.
+            logger.warning("Retrieval skipped; answering without citations.", exc_info=True)
+            # A failed DB statement leaves the session unusable; without this the caller's
+            # next statement would fail too.
+            await self._session.rollback()
             return []
 
         return [
