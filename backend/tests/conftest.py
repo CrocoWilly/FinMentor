@@ -30,6 +30,9 @@ os.environ["FAKE_JWT_SECRET"] = "fake-secret-for-tests-only-do-not-use-in-prod"
 # Pin the provider too, or a local .env set to openai_compatible puts the real model in the
 # test path — slow, non-deterministic, and against the no-GPU-in-tests rule (CLAUDE.md).
 os.environ["LLM_PROVIDER"] = "mock"
+# Same reason as LLM_PROVIDER above: a local .env set to openai_compatible would otherwise
+# put the real embedding model in the test path.
+os.environ["EMBEDDING_PROVIDER"] = "mock"
 
 import httpx  # noqa: E402
 import psycopg  # noqa: E402
