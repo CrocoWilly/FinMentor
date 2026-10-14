@@ -32,6 +32,13 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py312"
 
+[tool.ruff.format]
+# The per-file-ignores below spare migrations from E501 for a reason: their long
+# op.create_* calls come from the generator, and rewrapping them by hand fights it on
+# every future migration. That ignore only covers linting, so the formatter needs telling
+# separately — otherwise `ruff format` rewrites every migration it is run over.
+exclude = ["alembic/versions/*"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]  # pycodestyle, pyflakes, isort, pyupgrade, bugbear
 
