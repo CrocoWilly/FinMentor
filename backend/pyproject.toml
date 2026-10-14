@@ -14,6 +14,8 @@ dependencies = [
     "alembic>=1.18.5",
     "pyjwt[crypto]>=2.13.0",
     "opencc>=1.4.1",
+    "pdfplumber>=0.11.10",     # PDF text + table extraction (MIT; PyMuPDF is AGPL)
+    "pgvector>=0.5.1",          # SQLAlchemy Vector column type + distance operators
 ]
 
 [dependency-groups]
