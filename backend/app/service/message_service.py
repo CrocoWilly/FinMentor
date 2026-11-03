@@ -21,7 +21,12 @@ from app.providers.errors import ProviderError
 from app.repository import conversation_repo, message_repo, profile_repo
 from app.service import prompt
 from app.service.chat import build_metadata
-from app.service.retrieval_service import RetrievalService, to_source
+from app.service.retrieval_service import (
+    RetrievalOutcome,
+    RetrievalService,
+    RetrievalStatus,
+    to_source,
+)
 
 TITLE_MAX_LEN = 30
 # How many prior messages are replayed to the stateless model each turn (design D10).
@@ -38,6 +43,8 @@ class PreparedTurn:
     # Citation payloads, emitted as SSE events and persisted on the assistant message so
     # a reloaded page rebuilds the same references (design doc 6.1).
     sources: list[dict] = field(default_factory=list)
+    # Distinguishes "the material does not cover this" from "we could not look".
+    retrieval_status: RetrievalStatus = "unavailable"
 
 
 async def prepare_turn(
@@ -110,7 +117,12 @@ async def prepare_turn(
     # durable, so a retrieval failure costs citations rather than the turn — Epic 4's
     # invariant that a failed turn preserves the user message. And a duplicate retry has
     # already returned 409 above, so it never pays for an embedding round-trip.
-    chunks = await retrieval_service.retrieve(content) if retrieval_service else []
+    outcome = (
+        await retrieval_service.search(content)
+        if retrieval_service
+        else RetrievalOutcome("unavailable", [])
+    )
+    chunks = outcome.chunks
 
     return PreparedTurn(
         user_message_id=user_message_id,
@@ -118,6 +130,7 @@ async def prepare_turn(
         content=content,
         llm_messages=prompt.build_messages(profile, history, content, chunks=chunks),
         sources=[to_source(c) for c in chunks],
+        retrieval_status=outcome.status,
     )
 
 
@@ -136,6 +149,9 @@ async def stream_turn(
         {
             "user_message_id": str(prepared.user_message_id),
             "assistant_message_id": str(prepared.assistant_message_id),
+            # On `start`, so a "not in the course material" notice is on screen during
+            # the first-token wait rather than after the answer it qualifies.
+            "retrieval_status": prepared.retrieval_status,
         },
     )
 
@@ -192,9 +208,12 @@ async def stream_turn(
         total_ms=metadata["total_latency_ms"],
         tokens=tokens,
         tps=metadata["tokens_per_second"],
-        # NULL rather than [] when there are no citations, so "none" has one
-        # representation in the database instead of two.
-        retrieval_sources=prepared.sources or None,
+        # Three states in one nullable column, so a reloaded conversation shows the
+        # same notice the stream did: the citations when grounded, [] when the search
+        # ran and matched nothing, NULL when it never ran. Collapsing the last two
+        # would make an embedding outage indistinguishable from a question the course
+        # does not cover.
+        retrieval_sources=prepared.sources if prepared.retrieval_status != "unavailable" else None,
     )
     await session.commit()
 

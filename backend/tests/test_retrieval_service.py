@@ -236,3 +236,45 @@ async def test_a_text_chunk_preview_is_unchanged():
         await _seed(s, vectors=[_unit(0)])
         [hit] = await _service(s, _FixedProvider(_unit(0))).retrieve("債券")
         assert to_source(hit)["preview"] == "chunk-0"
+
+
+async def test_a_match_reports_grounded():
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        outcome = await _service(s, _FixedProvider(_unit(0))).search("債券")
+        assert outcome.status == "grounded"
+        assert len(outcome.chunks) == 1
+
+
+async def test_nothing_above_the_threshold_reports_no_match():
+    # "The material does not cover this" is a fact worth telling the student, and it is
+    # only knowable when the search actually ran.
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(5)])
+        outcome = await _service(s, _FixedProvider(_unit(0))).search("期貨")
+        assert outcome.status == "no_match"
+        assert outcome.chunks == []
+
+
+async def test_an_embedding_outage_reports_unavailable_not_no_match():
+    # The distinction the whole status exists for: with the endpoint down we have not
+    # searched, so claiming the material does not cover the question would be a lie told
+    # on every answer for as long as the outage lasts.
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        outcome = await _service(s, _BrokenProvider()).search("債券")
+        assert outcome.status == "unavailable"
+        assert outcome.chunks == []
+
+
+async def test_a_blank_query_reports_unavailable():
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        assert (await _service(s, _FixedProvider(_unit(0))).search("   ")).status == "unavailable"
+
+
+async def test_retrieve_still_returns_the_chunks_for_existing_callers():
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        service = _service(s, _FixedProvider(_unit(0)))
+        assert (await service.retrieve("債券")) == (await service.search("債券")).chunks

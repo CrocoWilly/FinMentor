@@ -2,7 +2,7 @@
 // fetch + ReadableStream (not EventSource) so we can POST, send the Authorization header,
 // and a client_message_id body (ADR-0001). Frame parsing is unchanged from Epic 1.
 import { createClient } from "@/lib/supabase/client";
-import type { ChatMetadata, Citation } from "@/lib/schemas";
+import type { ChatMetadata, Citation, RetrievalStatus } from "@/lib/schemas";
 
 // Re-exported so existing importers keep working now that the declaration lives in schemas.
 // A bare `export type { X } from` would not bring X into this module's own scope, and the
@@ -20,7 +20,14 @@ export class DuplicateMessageError extends Error {
 }
 
 export type ChatEvent =
-  | { event: "start"; data: { user_message_id: string; assistant_message_id: string } }
+  | {
+      event: "start";
+      data: {
+        user_message_id: string;
+        assistant_message_id: string;
+        retrieval_status: RetrievalStatus;
+      };
+    }
   | { event: "citation"; data: Citation }
   | { event: "token"; data: { content: string } }
   | { event: "metadata"; data: ChatMetadata }

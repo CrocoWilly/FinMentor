@@ -47,6 +47,12 @@ export interface Conversation {
 }
 
 /** Generation metrics, mirroring the SSE metadata event and the columns on `messages`. */
+/** Why an answer has no citations. "no_match" means the search ran and the course
+ *  material does not cover the question — worth telling the student. "unavailable"
+ *  means we never searched (embedding outage, retrieval disabled), which is not a
+ *  claim about the material and must not be shown as one. */
+export type RetrievalStatus = "grounded" | "no_match" | "unavailable";
+
 export interface ChatMetadata {
   provider: string;
   model: string | null;

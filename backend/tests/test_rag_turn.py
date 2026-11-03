@@ -177,7 +177,9 @@ async def test_below_threshold_means_no_citation_and_a_normal_answer():
     assert names[-1] == "done"
     async with async_session() as s:
         assistant = await s.get(Message, prepared.assistant_message_id)
-        assert assistant.retrieval_sources is None
+        # [] rather than NULL: the search ran and returned nothing, which is what lets the
+        # UI say "not in the course material" on reload. NULL now means we never searched.
+        assert assistant.retrieval_sources == []
 
 
 async def test_no_retrieval_service_behaves_exactly_as_before():
@@ -297,3 +299,52 @@ async def test_a_duplicate_retry_does_not_pay_for_retrieval():
                 retrieval_service=_retrieval(s, _Counting()),
             )
     assert len(calls) == before, "the duplicate retry embedded the query anyway"
+
+
+async def test_the_start_event_reports_grounded_when_the_material_matched():
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _FixedProvider(_unit(0)))
+        events = dict(await _drain(s, prepared))
+    assert events["start"]["retrieval_status"] == "grounded"
+
+
+async def test_a_question_the_material_does_not_cover_reports_no_match():
+    # The status the student is shown. It is emitted on `start`, before the first token,
+    # so "this part is not in your course material" is on screen during the wait rather
+    # than appearing after the answer it qualifies.
+    await _seed_chunk(vector=_unit(5))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "什麼是期貨?", _FixedProvider(_unit(0)))
+        events = dict(await _drain(s, prepared))
+    assert events["start"]["retrieval_status"] == "no_match"
+
+
+async def test_an_embedding_outage_is_not_reported_as_no_match():
+    # The distinction that matters: with the endpoint down, telling the student the course
+    # does not cover the question would be false on every answer until the outage ended.
+    await _seed_chunk(vector=_unit(0))
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await _prepare(s, uid, conv_id, "存續期間是什麼?", _WrongWidthProvider())
+        events = dict(await _drain(s, prepared))
+    assert events["start"]["retrieval_status"] == "unavailable"
+    async with async_session() as s:
+        assistant = await s.get(Message, prepared.assistant_message_id)
+        assert assistant.retrieval_sources is None
+
+
+async def test_no_retrieval_service_reports_unavailable():
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s,
+            conversation_id=conv_id,
+            user_id=uid,
+            content="什麼是複利?",
+            client_message_id=uuid.uuid4(),
+        )
+        events = dict(await _drain(s, prepared))
+    assert events["start"]["retrieval_status"] == "unavailable"

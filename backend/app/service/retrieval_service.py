@@ -9,6 +9,7 @@ still answers — which is what makes ADR-0007's fault isolation real rather tha
 import logging
 import uuid
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +34,23 @@ class RetrievedChunk:
     section_title: str | None
     content: str
     similarity: float
+
+
+RetrievalStatus = Literal["grounded", "no_match", "unavailable"]
+
+
+@dataclass(frozen=True)
+class RetrievalOutcome:
+    """Why there are no chunks is not the same question as whether there are any.
+
+    "The course material does not cover this" is a fact worth telling the student, and it
+    is only knowable when the search actually ran. An embedding outage looks identical from
+    the chunk list alone, and saying the same sentence then would be a lie repeated on
+    every answer for as long as the outage lasted.
+    """
+
+    status: RetrievalStatus
+    chunks: list[RetrievedChunk]
 
 
 def _cells(row: str) -> list[str]:
@@ -87,9 +105,9 @@ class RetrievalService:
         self._embedder = embedding_provider
         self._settings = settings
 
-    async def retrieve(self, query: str) -> list[RetrievedChunk]:
+    async def search(self, query: str) -> RetrievalOutcome:
         if not query.strip():
-            return []
+            return RetrievalOutcome("unavailable", [])
         try:
             vector = await self._embedder.embed_query(query)
             rows = await chunk_repo.search_similar(
@@ -110,9 +128,9 @@ class RetrievalService:
             # A failed DB statement leaves the session unusable; without this the caller's
             # next statement would fail too.
             await self._session.rollback()
-            return []
+            return RetrievalOutcome("unavailable", [])
 
-        return [
+        chunks = [
             RetrievedChunk(
                 chunk_id=chunk.id,
                 document_id=chunk.document_id,
@@ -127,3 +145,8 @@ class RetrievalService:
             )
             for chunk, title, source_type, similarity in rows
         ]
+
+        return RetrievalOutcome("grounded" if chunks else "no_match", chunks)
+
+    async def retrieve(self, query: str) -> list[RetrievedChunk]:
+        return (await self.search(query)).chunks

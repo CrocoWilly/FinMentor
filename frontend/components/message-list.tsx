@@ -1,13 +1,15 @@
 // The scrolling transcript. Extracted from chat.tsx so the streaming logic there stays
 // readable; this component is presentational and owns no state.
 import { Citations } from "@/components/citations";
-import type { ChatMetadata, Citation, MessageDTO } from "@/lib/schemas";
+import { GroundingNotice } from "@/components/grounding-notice";
+import type { ChatMetadata, Citation, MessageDTO, RetrievalStatus } from "@/lib/schemas";
 
 export interface UIMessage {
   role: "user" | "assistant";
   content: string;
   metadata?: ChatMetadata;
   sources?: Citation[];
+  retrievalStatus?: RetrievalStatus;
 }
 
 /** Adapts persisted messages to the view model. Lives beside UIMessage because it is the
@@ -19,6 +21,15 @@ export function toUIMessages(items: MessageDTO[]): UIMessage[] {
     // Citations come from the stream while a turn runs and from retrieval_sources on
     // reload; both feed this field, so a refresh cannot lose the references.
     sources: m.retrieval_sources ?? undefined,
+    // The same three states the stream reports, recovered from one nullable column:
+    // citations -> "grounded", [] -> the search ran and matched nothing, null -> it
+    // never ran, which is not a claim about the material.
+    retrievalStatus:
+      m.retrieval_sources == null
+        ? "unavailable"
+        : m.retrieval_sources.length > 0
+          ? "grounded"
+          : "no_match",
     // Carry the persisted metrics so the tok/s line still shows after streaming ends and
     // the view switches from the live overlay to the loaded history.
     metadata:
@@ -78,6 +89,9 @@ export function MessageList({
             </p>
             {message.role === "assistant" && message.sources && (
               <Citations sources={message.sources} />
+            )}
+            {message.role === "assistant" && message.retrievalStatus === "no_match" && (
+              <GroundingNotice />
             )}
             {message.metadata && (
               <p className="mt-1 text-[11px] text-black/40 dark:text-white/40">

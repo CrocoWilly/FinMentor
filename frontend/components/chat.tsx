@@ -99,7 +99,9 @@ export function Chat() {
         clientMessageId,
         controller.signal,
       )) {
-        if (ev.event === "token") {
+        if (ev.event === "start") {
+          patchLast((m) => ({ ...m, retrievalStatus: ev.data.retrieval_status }));
+        } else if (ev.event === "token") {
           patchLast((m) => ({ ...m, content: m.content + ev.data.content }));
         } else if (ev.event === "citation") {
           // Arrives before any token, so the sources are on screen during the wait.
