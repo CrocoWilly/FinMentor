@@ -77,15 +77,27 @@ def test_chunks_do_not_leak_into_the_user_message():
     assert "教材內容" not in msgs[-1].content
 
 
-def test_chunks_are_numbered_in_retrieval_order():
+def test_passages_keep_retrieval_order():
     msgs = build_messages(
         None, [], "問題", chunks=[_chunk("第一段"), _chunk("第二段"), _chunk("第三段")]
     )
     system = msgs[0].content
-    assert "[1] 第一段" in system
-    assert "[2] 第二段" in system
-    assert "[3] 第三段" in system
-    assert system.index("[1]") < system.index("[2]") < system.index("[3]")
+    assert system.index("第一段") < system.index("第二段") < system.index("第三段")
+
+
+def test_passages_carry_no_citation_numbers():
+    # The passages used to be labelled [1] [2] [3]. Nothing renders those numbers to the
+    # student, so the model echoed "對應課程教材 [1]" into answers where [1] pointed at
+    # nothing. A number the model never sees is a number it cannot cite.
+    msgs = build_messages(None, [], "問題", chunks=[_chunk("第一段"), _chunk("第二段")])
+    system = msgs[0].content
+    assert "[1]" not in system
+    assert "[2]" not in system
+
+
+def test_the_instruction_forbids_inline_source_markers():
+    msgs = build_messages(None, [], "問題", chunks=[_chunk("教材內容")])
+    assert "來源會另外顯示" in msgs[0].content
 
 
 def test_output_is_byte_identical_without_chunks():

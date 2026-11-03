@@ -19,6 +19,7 @@ SYSTEM_PROMPT = (
 )
 
 REFERENCE_HEADER = "【參考教材】"
+PASSAGE_SEPARATOR = "\n---\n"
 
 
 def build_messages(profile, history, current_content: str, chunks=None) -> list[ChatMessage]:
@@ -33,10 +34,12 @@ def build_messages(profile, history, current_content: str, chunks=None) -> list[
         # Appended to the system prompt rather than the user's message: the model should
         # treat this as background, and the question should stay the last message. History
         # is loaded from the DB as clean `content`, so this block never pollutes later turns.
-        passages = "\n".join(f"[{i}] {c.content}" for i, c in enumerate(chunks, 1))
+        passages = PASSAGE_SEPARATOR.join(c.content for c in chunks)
         system += (
-            f"\n{REFERENCE_HEADER}以下段落取自課程教材，回答時優先依據它們；"
-            "若教材內容不足以回答，依你的通識回答即可，不要編造教材內容。\n"
+            f"\n{REFERENCE_HEADER}以下段落取自課程教材（段落之間以 --- 分隔），"
+            "回答時優先依據它們；若教材內容不足以回答，依你的通識回答即可，"
+            "不要編造教材內容。不要在回答中自行標註來源編號或頁碼，"
+            "來源會另外顯示給學生。\n"
             f"{passages}"
         )
     messages = [ChatMessage(role="system", content=system)]
