@@ -1,5 +1,16 @@
 # TASK_BREAKDOWN.md
 
+> **Status: baseline specification, frozen 2026-07-22.** Written before any code existed
+> and not updated since. It is kept as the original design record, not as a description of
+> the current system. Where this file disagrees with
+> `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` (the MVP design doc), **the
+> design doc wins** — see `CLAUDE.md`. Per-epic convergence lives in
+> `docs/superpowers/specs/`, and individual decisions in `docs/adr/`.
+>
+> This is the original epic sketch. The task breakdowns actually used for implementation live
+> in `docs/superpowers/plans/`, one per epic, and differ substantially — each is derived from
+> that epic's design spec rather than from this file. Epic numbering still matches.
+
 # Epic 1 - Foundation
 
 ## Task 1.1 Repository Setup

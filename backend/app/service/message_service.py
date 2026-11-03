@@ -8,7 +8,7 @@ stream_turn (Task 6) streams tokens and finalizes exactly once.
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,12 @@ from app.providers.errors import ProviderError
 from app.repository import conversation_repo, message_repo, profile_repo
 from app.service import prompt
 from app.service.chat import build_metadata
+from app.service.retrieval_service import (
+    RetrievalOutcome,
+    RetrievalService,
+    RetrievalStatus,
+    to_source,
+)
 
 TITLE_MAX_LEN = 30
 # How many prior messages are replayed to the stateless model each turn (design D10).
@@ -34,6 +40,11 @@ class PreparedTurn:
     assistant_message_id: uuid.UUID
     content: str
     llm_messages: list[ChatMessage]
+    # Citation payloads, emitted as SSE events and persisted on the assistant message so
+    # a reloaded page rebuilds the same references (design doc 6.1).
+    sources: list[dict] = field(default_factory=list)
+    # Distinguishes "the material does not cover this" from "we could not look".
+    retrieval_status: RetrievalStatus = "unavailable"
 
 
 async def prepare_turn(
@@ -43,6 +54,7 @@ async def prepare_turn(
     user_id: uuid.UUID,
     content: str,
     client_message_id: uuid.UUID,
+    retrieval_service: RetrievalService | None = None,
 ) -> PreparedTurn:
     # Ownership: a non-owner (or missing) conversation is indistinguishable — 404.
     conversation = await conversation_repo.get_owned(session, conversation_id, user_id)
@@ -82,6 +94,11 @@ async def prepare_turn(
     assistant_placeholder = await message_repo.create_assistant_placeholder(
         session, conversation_id=conversation_id
     )
+    # Read the ids out now, while the objects are live. The commit below expires them, and
+    # retrieval may roll back after it, which would turn a later `.id` into a lazy load —
+    # synchronous IO in an async context (MissingGreenlet).
+    user_message_id = user_message.id
+    assistant_message_id = assistant_placeholder.id
 
     # Auto-title the conversation from its first message (only if still on the default).
     if conversation.title_source == "fallback":
@@ -95,11 +112,25 @@ async def prepare_turn(
         await conversation_repo.bump_updated_at(session, conversation_id=conversation_id)
 
     await session.commit()
+
+    # Retrieval runs *after* the commit, for two reasons. The user message is already
+    # durable, so a retrieval failure costs citations rather than the turn — Epic 4's
+    # invariant that a failed turn preserves the user message. And a duplicate retry has
+    # already returned 409 above, so it never pays for an embedding round-trip.
+    outcome = (
+        await retrieval_service.search(content)
+        if retrieval_service
+        else RetrievalOutcome("unavailable", [])
+    )
+    chunks = outcome.chunks
+
     return PreparedTurn(
-        user_message_id=user_message.id,
-        assistant_message_id=assistant_placeholder.id,
+        user_message_id=user_message_id,
+        assistant_message_id=assistant_message_id,
         content=content,
-        llm_messages=prompt.build_messages(profile, history, content),
+        llm_messages=prompt.build_messages(profile, history, content, chunks=chunks),
+        sources=[to_source(c) for c in chunks],
+        retrieval_status=outcome.status,
     )
 
 
@@ -113,10 +144,21 @@ async def stream_turn(
 ) -> AsyncIterator[tuple[str, dict]]:
     """Stream tokens and finalize the assistant message exactly once. Three outcomes —
     completed / cancelled / failed — converge on a single finalize call (design doc §5)."""
-    yield "start", {
-        "user_message_id": str(prepared.user_message_id),
-        "assistant_message_id": str(prepared.assistant_message_id),
-    }
+    yield (
+        "start",
+        {
+            "user_message_id": str(prepared.user_message_id),
+            "assistant_message_id": str(prepared.assistant_message_id),
+            # On `start`, so a "not in the course material" notice is on screen during
+            # the first-token wait rather than after the answer it qualifies.
+            "retrieval_status": prepared.retrieval_status,
+        },
+    )
+
+    # Before any token: retrieval already finished, so there is nothing to wait for, and
+    # it gives the user something to read during a 32-52s first-token wait (E5-8).
+    for source in prepared.sources:
+        yield "citation", source
 
     partial = ""
     tokens = 0
@@ -166,6 +208,12 @@ async def stream_turn(
         total_ms=metadata["total_latency_ms"],
         tokens=tokens,
         tps=metadata["tokens_per_second"],
+        # Three states in one nullable column, so a reloaded conversation shows the
+        # same notice the stream did: the citations when grounded, [] when the search
+        # ran and matched nothing, NULL when it never ran. Collapsing the last two
+        # would make an embedding outage indistinguishable from a question the course
+        # does not cover.
+        retrieval_sources=prepared.sources if prepared.retrieval_status != "unavailable" else None,
     )
     await session.commit()
 
@@ -175,10 +223,13 @@ async def stream_turn(
             "LLM_UNAVAILABLE": "模型暫時無法使用，請稍後再試。",
             "LLM_TIMEOUT": "模型回應逾時，請重試。",
         }
-        yield "error", {
-            "code": error_code,
-            "message": messages_by_code.get(error_code, "The model failed to respond."),
-        }
+        yield (
+            "error",
+            {
+                "code": error_code,
+                "message": messages_by_code.get(error_code, "The model failed to respond."),
+            },
+        )
         return
 
     if status == "completed":

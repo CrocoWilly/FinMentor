@@ -1,5 +1,21 @@
 # FinMentor Product Requirements Document (PRD)
 
+> **Status: baseline specification, frozen 2026-07-22.** Written before any code existed
+> and not updated since. It is kept as the original design record, not as a description of
+> the current system. Where this file disagrees with
+> `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` (the MVP design doc), **the
+> design doc wins** — see `CLAUDE.md`. Per-epic convergence lives in
+> `docs/superpowers/specs/`, and individual decisions in `docs/adr/`.
+>
+> Still authoritative, and cited by `CLAUDE.md`: **§3 Product Positioning** and **§7 Non-goals**.
+>
+> | Section | Superseded by |
+> |---|---|
+> | §1 Product Vision | the course has ended and the product will not be deployed to those students. **There are no real users**; 250 is a design target only |
+> | §8 Architecture Decision Records | `docs/adr/` — 13 numbered records, each with alternatives and consequences |
+> | §12 Database Tables, §14 LLM Provider Interface | design §4–§5; the embedding provider is a *separate* abstraction (ADR-0007), which this file does not mention |
+> | §16 Four Week Development Plan | superseded by what actually happened; see `git log` and `docs/superpowers/plans/` |
+
 Version: v1.0  
 Audience: Claude Code / Codex / AI Coding Agents
 

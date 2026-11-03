@@ -46,6 +46,38 @@ export interface Conversation {
   updated_at: string;
 }
 
+/** Generation metrics, mirroring the SSE metadata event and the columns on `messages`. */
+/** Why an answer has no citations. "no_match" means the search ran and the course
+ *  material does not cover the question — worth telling the student. "unavailable"
+ *  means we never searched (embedding outage, retrieval disabled), which is not a
+ *  claim about the material and must not be shown as one. */
+export type RetrievalStatus = "grounded" | "no_match" | "unavailable";
+
+export interface ChatMetadata {
+  provider: string;
+  model: string | null;
+  time_to_first_token_ms: number;
+  total_latency_ms: number;
+  tokens_generated: number;
+  tokens_per_second: number;
+}
+
+/** One retrieved passage, as emitted by the SSE `citation` event and stored on the
+ *  message. A chunk may span pages, so page_start and page_end can differ. Markdown
+ *  sources have no page numbers and carry a section_title instead. */
+export interface Citation {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  source_type: "pdf" | "markdown";
+  chunk_type: "text" | "table";
+  page_start: number | null;
+  page_end: number | null;
+  section_title: string | null;
+  preview: string;
+  similarity: number;
+}
+
 export interface MessageDTO {
   id: string;
   role: "user" | "assistant" | "system";
@@ -54,5 +86,6 @@ export interface MessageDTO {
   tokens_per_second: number | null;
   time_to_first_token_ms: number | null;
   model_provider: string | null;
+  retrieval_sources: Citation[] | null;
   created_at: string;
 }

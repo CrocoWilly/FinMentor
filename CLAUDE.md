@@ -30,6 +30,10 @@ it conflicts with the baseline specs (`FINMENTOR_PRD.md`, `API_SPEC.md`,
 `DATABASE_SCHEMA.md`, `TASK_BREAKDOWN.md`, `SYSTEM_ARCHITECTURE.md`), the design doc
 wins. Architectural decisions live in `docs/adr/`.
 
+The schema is only true in `backend/alembic/versions/` and `backend/app/db/models/`.
+`DATABASE_SCHEMA.md` is the frozen 2026-07-22 design, not a description of the live
+schema — several knowledge-base columns have since changed shape or been removed.
+
 ## Non-negotiables
 
 - **Business logic never lives in route handlers.** Layer: API → Service →

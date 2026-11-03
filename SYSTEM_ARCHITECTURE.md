@@ -1,5 +1,17 @@
 # SYSTEM_ARCHITECTURE.md
 
+> **Status: baseline specification, frozen 2026-07-22.** Written before any code existed
+> and not updated since. It is kept as the original design record, not as a description of
+> the current system. Where this file disagrees with
+> `docs/superpowers/specs/2026-07-22-finmentor-mvp-design.md` (the MVP design doc), **the
+> design doc wins** — see `CLAUDE.md`. Per-epic convergence lives in
+> `docs/superpowers/specs/`, and individual decisions in `docs/adr/`.
+>
+> Superseded in full by design §3 (architecture and environment) and §4 (provider
+> abstractions). Most importantly, this file shows a single LLM provider layer; ADR-0007
+> added a **separate, independently configured `EmbeddingProvider`**, so that a GPU-host
+> outage cannot take retrieval and generation down together. Read the design doc instead.
+
 # FinMentor System Architecture
 
 ## System Context

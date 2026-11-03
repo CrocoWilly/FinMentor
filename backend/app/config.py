@@ -63,6 +63,25 @@ class Settings(BaseSettings):
     supabase_jwt_audience: str = "authenticated"  # Supabase access tokens carry this aud
     fake_jwt_secret: str = "fake-secret-for-tests-only-do-not-use-in-prod"
 
+    # Embedding is configured independently of the LLM so a GPU-host outage cannot take
+    # retrieval and generation down together (ADR-0007). Dimension is fixed at DDL time.
+    embedding_provider: str = "mock"
+    embedding_base_url: str | None = None
+    embedding_model: str | None = None
+    embedding_api_key: str | None = None
+    embedding_dimension: int = 1024
+    embedding_timeout_s: float = 60.0
+    embedding_batch_size: int = 64
+
+    retrieval_top_k: int = 3
+    # Uncalibrated estimate (spec §10). Calibrating it is the evaluation-set epic's job.
+    retrieval_similarity_threshold: float = 0.6
+
+    # The corpus is lecture slides at a median 146 chars/page, so chunking merges adjacent
+    # pages rather than splitting them (ADR-0013). No overlap: splitting barely happens.
+    chunk_target_chars: int = 500
+    chunk_min_chars: int = 40
+
 
 @lru_cache
 def get_settings() -> Settings:

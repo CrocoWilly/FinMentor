@@ -14,6 +14,8 @@ dependencies = [
     "alembic>=1.18.5",
     "pyjwt[crypto]>=2.13.0",
     "opencc>=1.4.1",
+    "pdfplumber>=0.11.10",     # PDF text + table extraction (MIT; PyMuPDF is AGPL)
+    "pgvector>=0.5.1",          # SQLAlchemy Vector column type + distance operators
 ]
 
 [dependency-groups]
@@ -31,6 +33,17 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Ruff ignores `exclude` for paths named explicitly on the command line, so without this
+# a pre-commit hook (or anyone running `ruff format alembic/versions/0003_*.py`) would
+# reformat the very files the exclude exists to protect.
+force-exclude = true
+
+[tool.ruff.format]
+# The per-file-ignores below spare migrations from E501 for a reason: their long
+# op.create_* calls come from the generator, and rewrapping them by hand fights it on
+# every future migration. That ignore only covers linting, so the formatter needs telling
+# separately — otherwise `ruff format` rewrites every migration it is run over.
+exclude = ["alembic/versions/*"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]  # pycodestyle, pyflakes, isort, pyupgrade, bugbear

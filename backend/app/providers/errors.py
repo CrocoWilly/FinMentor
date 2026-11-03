@@ -13,3 +13,11 @@ class LLMUnavailableError(ProviderError):
 
 class LLMTimeoutError(ProviderError):
     code = "LLM_TIMEOUT"
+
+
+class EmbeddingError(ProviderError):
+    code = "EMBEDDING_ERROR"
+
+
+class EmbeddingUnavailableError(EmbeddingError):
+    code = "EMBEDDING_UNAVAILABLE"

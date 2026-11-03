@@ -17,6 +17,7 @@ from app.api.routes import conversations, health, messages, profile
 from app.auth.factory import build_auth_verifier
 from app.config import get_settings
 from app.errors import AppError
+from app.providers.embedding_factory import build_embedding_provider
 from app.providers.factory import build_llm_provider
 
 logger = logging.getLogger("finmentor")
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     # constructs a provider or verifier itself (ADR-0003/0005).
     app.state.settings = settings
     app.state.llm_provider = build_llm_provider(settings)
+    app.state.embedding_provider = build_embedding_provider(settings)
     app.state.auth_verifier = build_auth_verifier(settings)
 
     @app.middleware("http")

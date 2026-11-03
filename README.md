@@ -61,3 +61,26 @@ first created.
 ### 2. Backend / 3. Frontend
 
 Added in Epic 3. This section will document `uv sync` / `pnpm install` and the dev servers.
+
+### 4. Populate the knowledge base
+
+Course material lives in `knowledge/` and is gitignored — the PDFs are not redistributable.
+Ingestion is a CLI script rather than an API (ADR-0006), and it runs entirely on the local
+machine against local Ollama, so **populating the knowledge base needs no cloud GPU**.
+
+```bash
+ollama pull bge-m3
+
+cd backend
+EMBEDDING_PROVIDER=openai_compatible \
+EMBEDDING_BASE_URL=http://localhost:11434/v1 \
+EMBEDDING_MODEL=bge-m3 \
+  uv run python -m scripts.ingest --dir ../knowledge
+```
+
+Re-running is a no-op — a file is identified by the SHA-256 of its bytes, so a renamed copy
+is skipped too. Pass `--reindex` to rebuild a document and bump its version.
+
+With `EMBEDDING_PROVIDER=mock` (the default) the chat works but retrieves nothing, because
+the mock's vectors do not match a real model's. That is the intended dev default: tests and
+offline work need no model.
