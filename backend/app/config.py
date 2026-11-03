@@ -75,7 +75,7 @@ class Settings(BaseSettings):
 
     retrieval_top_k: int = 3
     # Uncalibrated estimate (spec §10). Calibrating it is the evaluation-set epic's job.
-    retrieval_similarity_threshold: float = 0.5
+    retrieval_similarity_threshold: float = 0.6
 
     # The corpus is lecture slides at a median 146 chars/page, so chunking merges adjacent
     # pages rather than splitting them (ADR-0013). No overlap: splitting barely happens.
