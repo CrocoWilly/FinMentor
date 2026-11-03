@@ -35,14 +35,25 @@ class RetrievedChunk:
     similarity: float
 
 
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip().strip("|").split("|") if cell.strip()]
+
+
+def _is_rule(cells: list[str]) -> bool:
+    """The `| --- | --- |` row under a Markdown header carries no content."""
+    return all(set(cell) <= {"-", ":"} for cell in cells)
+
+
 def _preview(chunk: RetrievedChunk, limit: int) -> str:
-    """A one-line preview. For a table, its header cells: a raw slice of the Markdown cuts
-    mid-row and reads as broken punctuation (ADR-0013 asks the UI to show table content)."""
+    """A one-line preview. For a table, its header and first data row: a raw slice of the
+    Markdown cuts mid-row and reads as broken punctuation (ADR-0013 asks the UI to show
+    table content), and a header alone cannot tell two tables apart when they share one —
+    a quarter of this corpus's table chunks do."""
     if chunk.chunk_type == "table":
-        header = chunk.content.splitlines()[0]
-        cells = [c.strip() for c in header.strip().strip("|").split("|") if c.strip()]
-        if cells:
-            return " · ".join(cells)[:limit]
+        rows = [cells for line in chunk.content.splitlines() if (cells := _cells(line))]
+        rows = [cells for cells in rows if not _is_rule(cells)]
+        if rows:
+            return " — ".join(" · ".join(cells) for cells in rows[:2])[:limit]
     return chunk.content[:limit]
 
 

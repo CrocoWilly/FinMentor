@@ -194,10 +194,10 @@ async def test_to_source_truncates_the_preview():
         assert len(to_source(long, preview_chars=120)["preview"]) == 120
 
 
-async def test_a_table_chunk_previews_as_its_header_not_raw_pipes():
+async def test_a_table_chunk_previews_as_cells_not_raw_pipes():
     # ADR-0013 requires the UI to render a table's content in a citation preview. A 120-char
-    # slice of Markdown cuts mid-row and shows "| 分類維度 | 說明 | 常見子..." — the header
-    # cells alone say what the table is about and fit on one line.
+    # slice of Markdown cuts mid-row and shows "| 分類維度 | 說明 | 常見子..."; the cells
+    # read as text. The rule row (---) carries no information and is dropped.
     markdown = (
         "| 分類維度 | 說明 | 常見子類別舉例 |\n"
         "| --- | --- | --- |\n"
@@ -209,7 +209,26 @@ async def test_a_table_chunk_previews_as_its_header_not_raw_pipes():
         table_hit = replace(hit, chunk_type="table", content=markdown)
         preview = to_source(table_hit)["preview"]
         assert "|" not in preview
-        assert preview == "分類維度 · 說明 · 常見子類別舉例"
+        assert "---" not in preview
+        assert preview == "分類維度 · 說明 · 常見子類別舉例 — 債券發行主體 · 依據發行者 · 公債 ETF"
+
+
+async def test_tables_sharing_a_header_get_distinguishable_previews():
+    # 32 of this corpus's 128 table chunks (25%) share a header with another table in the
+    # same document — page 60 of note5 carries two bond-price tables both headed
+    # "殖利率 (YTM) | 6% ... | 10%". A header-only preview renders them as two identical
+    # citations, so the student sees a duplicate where there are two different tables.
+    header = "| 殖利率 (YTM) | 6% | 10% |\n| --- | --- | --- |\n"
+    first = header + "| 債券價格 | $1231.15 | $828.41 |"
+    second = header + "| 債券價格 | $1148.77 | $878.38 |"
+    async with await _session() as s:
+        await _seed(s, vectors=[_unit(0)])
+        [hit] = await _service(s, _FixedProvider(_unit(0))).retrieve("債券")
+        one = to_source(replace(hit, chunk_type="table", content=first))["preview"]
+        two = to_source(replace(hit, chunk_type="table", content=second))["preview"]
+        assert one != two
+        assert "$1231.15" in one
+        assert "$1148.77" in two
 
 
 async def test_a_text_chunk_preview_is_unchanged():
