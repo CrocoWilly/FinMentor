@@ -95,9 +95,16 @@ def test_passages_carry_no_citation_numbers():
     assert "[2]" not in system
 
 
-def test_the_instruction_forbids_inline_source_markers():
+def test_the_instruction_forbids_naming_a_source_at_all():
+    # Removing the [1] labels stopped the model echoing a number and it invented a source
+    # name instead: "我從 [投資基礎教材] 的「價值與成長股票差異」部分直接整理出來" — no such
+    # document or section exists. Forbidding only numbers and page numbers was obeyed to the
+    # letter and missed the point, so the instruction names every form.
     msgs = build_messages(None, [], "問題", chunks=[_chunk("教材內容")])
-    assert "來源會另外顯示" in msgs[0].content
+    system = msgs[0].content
+    assert "來源會另外顯示" in system
+    for form in ("編號", "頁碼", "教材名稱", "章節名稱"):
+        assert form in system
 
 
 def test_output_is_byte_identical_without_chunks():
@@ -123,3 +130,21 @@ def test_profile_and_chunks_coexist():
     msgs = build_messages(profile, [], "問題", chunks=[_chunk("教材內容")])
     assert "beginner" in msgs[0].content
     assert "教材內容" in msgs[0].content
+
+
+def test_the_instruction_pins_numeric_examples_to_the_material():
+    # Observed twice on the real corpus: the material supplied correct worked arithmetic
+    # (80/1231.15 = 6.498% on page 30) and the model invented its own instead — a bond
+    # falling to 500, a 10% yield "becoming 12%" when the arithmetic gives 37.5%. Nothing
+    # in the prompt constrained numbers; "不要編造教材內容" reads as being about claims.
+    msgs = build_messages(None, [], "問題", chunks=[_chunk("教材內容")])
+    assert "具體數字" in msgs[0].content
+    assert "不要自己編造金額或百分比" in msgs[0].content
+
+
+def test_the_numeric_constraint_is_absent_without_chunks():
+    # The no-retrieval path stays byte-identical to Epic 4 (see the test above). The
+    # constraint's whole argument is that correct numbers are already in context, which is
+    # only true when chunks were retrieved.
+    msgs = build_messages(None, [], "問題")
+    assert "具體數字" not in msgs[0].content

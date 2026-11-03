@@ -38,8 +38,10 @@ def build_messages(profile, history, current_content: str, chunks=None) -> list[
         system += (
             f"\n{REFERENCE_HEADER}以下段落取自課程教材（段落之間以 --- 分隔），"
             "回答時優先依據它們；若教材內容不足以回答，依你的通識回答即可，"
-            "不要編造教材內容。不要在回答中自行標註來源編號或頁碼，"
-            "來源會另外顯示給學生。\n"
+            "不要編造教材內容。不要在回答中自行標註或描述來源"
+            "（編號、頁碼、教材名稱、章節名稱都不要寫），來源會另外顯示給學生。舉例時若要用到具體數字，請取自上面的教材段落；"
+            "教材沒有提供數字時，用文字說明比例或方向關係即可，"
+            "不要自己編造金額或百分比。\n"
             f"{passages}"
         )
     messages = [ChatMessage(role="system", content=system)]
