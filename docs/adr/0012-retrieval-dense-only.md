@@ -68,7 +68,15 @@ scores 0.3–0.45 through shared language and domain. Calibration requires the e
 - **Telling the user the material does not cover the topic.** Honest, and a good fit for the
   product's framing as a course assistant. Rejected for the MVP as a worse beginner experience,
   and because it is really this ADR's decision plus different UI handling — it can be layered
-  on later without changing retrieval.
+  on later without changing retrieval. **Amended 2026-11-03: layered on, as predicted, without
+  changing retrieval.** What was rejected was *refusing to answer*; the answer still comes. What
+  was missing was any signal distinguishing it from a grounded one. Measured on the real corpus,
+  the ungrounded answer to "什麼是永續期貨合約?" invented a 20% drop, garbled its own analogy,
+  and omitted leverage and liquidation entirely, while rendering identically to a grounded
+  answer — the absence of a citation list is a signal only to a reader who knows the list
+  exists. The notice is computed from the retrieval result, not asked of the model: on this
+  same branch, a model told not to cite numbers or page numbers obeyed the letter and invented
+  a source name instead.
 
 ## Consequences
 
@@ -87,3 +95,12 @@ scores 0.3–0.45 through shared language and domain. Calibration requires the e
   output with and without chunks.
 - Embedding failure at query time degrades to no-RAG rather than failing the turn, which is
   what makes ADR-0007's fault-isolation argument observable instead of merely stated.
+- **An empty result has three causes and only one is a fact about the material**, so
+  `RetrievalService.search()` reports `grounded` / `no_match` / `unavailable` rather than just
+  a list. Telling a student "the course does not cover this" during an embedding outage would
+  be a falsehood repeated on every answer until the outage ended, and the chunk list alone
+  cannot tell the two apart. `messages.retrieval_sources` carries the same three states —
+  citations, `[]` for a search that matched nothing, `NULL` for one that never ran — so a
+  reloaded conversation shows what the stream showed. This reverses the earlier choice to
+  collapse "no citations" to `NULL` for a single representation; one representation was
+  cheaper only while the distinction did not matter.
