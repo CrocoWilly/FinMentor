@@ -46,7 +46,13 @@ class Message(Base, TimestampMixin):
     topic_source: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Citations, rebuilt on reload so refreshed pages keep their references (design doc 6.1).
-    retrieval_sources: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # none_as_null, because this column's three states are load-bearing: citations,
+    # [] for a search that matched nothing, SQL NULL for one that never ran. Plain
+    # JSONB passes Python None through as the JSON value `null`, which would give NULL
+    # two spellings and hide half of them from `IS NULL`.
+    retrieval_sources: Mapped[list[dict] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     # Generation metrics (mirrors the SSE metadata event).
     model_provider: Mapped[str | None] = mapped_column(String, nullable=True)

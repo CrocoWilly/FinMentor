@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from sqlalchemy import text
 
 from app.config import Settings
 from app.db.models.document import Document
@@ -348,3 +349,61 @@ async def test_no_retrieval_service_reports_unavailable():
         )
         events = dict(await _drain(s, prepared))
     assert events["start"]["retrieval_status"] == "unavailable"
+
+
+async def test_no_match_is_sql_null_free_and_an_empty_array_over_http(client):
+    # The reload path: the browser has only this response, not the stream's start event, so
+    # [] versus null is what decides whether the "not in the course material" notice comes
+    # back after a refresh.
+    # An explicit one-hot vector, not a mock-derived one: the mock provider hashes text
+    # into a narrow cone where any two strings sit at ~0.7 cosine, so nothing it produces
+    # can fall below the threshold. One-hot against a spread vector is ~0.03.
+    await _seed_chunk(vector=[1.0] + [0.0] * (EMBEDDING_DIM - 1))
+
+    uid = uuid.uuid4()
+    headers = auth_header(user_id=uid)
+    conv_id = (
+        await client.post("/api/conversations", json={"title": None}, headers=headers)
+    ).json()["id"]
+
+    sent = await client.post(
+        f"/api/conversations/{conv_id}/messages",
+        headers=headers,
+        json={"content": "永續期貨合約是什麼?", "client_message_id": str(uuid.uuid4())},
+    )
+    assert sent.status_code == 200
+    assert "event: citation" not in sent.text
+    assert '"retrieval_status": "no_match"' in sent.text
+
+    response = await client.get(f"/api/conversations/{conv_id}/messages", headers=headers)
+    assistant = [m for m in response.json()["items"] if m["role"] == "assistant"][0]
+    # Not null: the search ran and matched nothing, which is a fact about the material.
+    assert assistant["retrieval_sources"] == []
+
+
+async def test_never_searched_is_stored_as_sql_null_not_json_null():
+    # A JSONB column hands Python None straight through as the JSON value `null` unless it
+    # is told otherwise, giving NULL two representations in the one column whose states
+    # this epic made meaningful — and `WHERE retrieval_sources IS NULL` finds only one.
+    uid, conv_id = await _user_and_conversation()
+    async with async_session() as s:
+        prepared = await message_service.prepare_turn(
+            s,
+            conversation_id=conv_id,
+            user_id=uid,
+            content="什麼是複利?",
+            client_message_id=uuid.uuid4(),
+        )
+        await _drain(s, prepared)
+    async with async_session() as s:
+        row = await s.execute(
+            text(
+                "select retrieval_sources is null as sql_null,"
+                " jsonb_typeof(retrieval_sources) as jtype"
+                " from messages where id = :mid"
+            ),
+            {"mid": prepared.assistant_message_id},
+        )
+        sql_null, jtype = row.one()
+        assert sql_null is True
+        assert jtype is None
